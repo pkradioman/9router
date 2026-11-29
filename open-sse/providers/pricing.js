@@ -18,6 +18,34 @@ export const ZERO_PRICING = {
   input: 0, output: 0, cached: 0, reasoning: 0, cache_creation: 0,
 };
 
+/**
+ * Multiplier applied to a model's base rates for a non-default service tier.
+ * Codex Fast mode (`service_tier: "priority"`) bills at increased usage — the
+ * upstream does not report the markup in its usage payload, so a request that
+ * used the tier must be scaled here or its cost is understated.
+ */
+export const SERVICE_TIER_MULTIPLIERS = {
+  priority: 1.5,
+};
+
+/** Rate multiplier for a tier (1 when the tier is unknown or absent). */
+export function serviceTierMultiplier(serviceTier) {
+  if (!serviceTier || typeof serviceTier !== "string") return 1;
+  const m = SERVICE_TIER_MULTIPLIERS[serviceTier.toLowerCase()];
+  return Number.isFinite(m) && m > 0 ? m : 1;
+}
+
+/** Return a pricing object with every rate scaled by the tier multiplier. */
+export function applyServiceTierToPrice(pricing, serviceTier) {
+  const factor = serviceTierMultiplier(serviceTier);
+  if (!pricing || factor === 1) return pricing;
+  const scaled = { ...pricing };
+  for (const key of ["input", "output", "cached", "reasoning", "cache_creation"]) {
+    if (Number.isFinite(scaled[key])) scaled[key] = scaled[key] * factor;
+  }
+  return scaled;
+}
+
 /** True when the model id sits in a namespace upstream bills at $0. */
 export function isFreeModel(model) {
   if (!model) return false;

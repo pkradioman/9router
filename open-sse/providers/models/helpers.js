@@ -21,6 +21,32 @@ export function withCodexReviewModels(models) {
   });
 }
 
+// Fast-mode virtual model: "<id>[fast]" marks a model whose upstream accepts
+// `service_tier: "priority"`. The bracket namespace is 9router's own (shared
+// with "[1m]"), so it never collides with real model ids the way a "-fast"
+// suffix would (windsurf/github ship genuine "-fast" models). The variant is
+// listed for discoverability only — the request path reads the marker itself,
+// and clients may combine it with "[1m]" regardless of what is listed here.
+export const FAST_TIER_MARKER = "[fast]";
+
+export function withServiceTierModels(models) {
+  return models.flatMap((model) => {
+    if ((model.kind || model.type || "llm") !== "llm" || !model.fastTier) return [model];
+    // Entries that already carry a bracket ([1m]) stay as-is: "[1m][fast]" is
+    // handled by the marker parser, not by listing every combination.
+    if (model.id.includes("[")) return [model];
+    return [
+      model,
+      {
+        ...model,
+        id: `${model.id}${FAST_TIER_MARKER}`,
+        name: `${model.name} (Fast)`,
+        upstreamModelId: (model.upstreamModelId || model.id).replace(/\[[^\]]*\]\s*$/, ""),
+      }
+    ];
+  });
+}
+
 export function isMuseSparkModel(modelId) {
   if (!modelId || typeof modelId !== "string") return false;
   const clean = modelId.replace(/\([^()]+\)\s*$/, "").trim();

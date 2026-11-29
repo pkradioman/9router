@@ -887,6 +887,11 @@ function isCommandCodeTextOnly(model) {
 export function getCapabilitiesForModel(provider, model) {
   if (!model) return { ...DEFAULT_CAPABILITIES };
 
+  // "[fast]" is a tier marker, not part of the model id: drop it before lookup
+  // so capabilities come from the real model. "[1m]" is kept — it has its own
+  // capability entries (extended context), and "[1m][fast]" must resolve to it.
+  if (model.includes("[fast]")) model = model.replace(/\[fast\]/gi, "").trim();
+
   // Canonical exact lookup strips vendor prefix: "anthropic/claude-opus-4.7" -> "claude-opus-4.7".
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
 

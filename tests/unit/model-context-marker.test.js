@@ -20,6 +20,7 @@ describe("model context marker", () => {
     expect(stripModelContextMarker("claude-opus-5[1m]")).toEqual({
       model: "claude-opus-5",
       contextMarker: "1m",
+      serviceTier: null,
     });
   });
 
@@ -27,6 +28,7 @@ describe("model context marker", () => {
     expect(stripModelContextMarker("cc/claude-sonnet-4.5[1m]")).toEqual({
       model: "cc/claude-sonnet-4.5",
       contextMarker: "1m",
+      serviceTier: null,
     });
   });
 
@@ -38,6 +40,7 @@ describe("model context marker", () => {
     expect(stripModelContextMarker("claude-opus-5")).toEqual({
       model: "claude-opus-5",
       contextMarker: null,
+      serviceTier: null,
     });
   });
 
@@ -45,10 +48,11 @@ describe("model context marker", () => {
     expect(stripModelContextMarker("weird[1m]name")).toEqual({
       model: "weird[1m]name",
       contextMarker: null,
+      serviceTier: null,
     });
   });
 
   it("tolerates a non-string model", () => {
-    expect(stripModelContextMarker(undefined)).toEqual({ model: undefined, contextMarker: null });
+    expect(stripModelContextMarker(undefined)).toEqual({ model: undefined, contextMarker: null, serviceTier: null });
   });
 });

@@ -117,6 +117,11 @@ export const DEFAULT_MIN_TOKENS = 32000;
 
 export const TOKEN_SAVER_HEADER = "x-9router-token-saver";
 
+// Providers whose upstream accepts a `service_tier` request field. The "[fast]"
+// model marker may only set it for these; any other provider ignores the marker
+// so a stray suffix can't inject a field its API rejects.
+export const SERVICE_TIER_PROVIDERS = new Set(["codex", "openai", "azure"]);
+
 // Retry config for 429 responses (legacy - kept for backward compatibility)
 export const RETRY_CONFIG = {
   maxAttempts: 2,

@@ -120,7 +120,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 /**
  * Build onStreamComplete callback for streaming usage tracking.
  */
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, saver, reqTag, log }) {
+export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, serviceTier, clientRawRequest, pxpipe, saver, reqTag, log }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
   const onStreamComplete = (contentObj, usage, ttftAt, abortInfo = null) => {
@@ -155,6 +155,7 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, r
       meta.abortedReason = abortInfo.reason;
     }
     if (saver) meta.saver = saver;
+    if (serviceTier) meta.serviceTier = serviceTier;
     saveUsageStats({
       provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint,
       label: "STREAM USAGE", silent: true,

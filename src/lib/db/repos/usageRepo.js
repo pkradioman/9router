@@ -124,7 +124,7 @@ export async function getProviderPricingKeys(provider) {
   }
 }
 
-async function calculateCost(provider, model, tokens) {
+async function calculateCost(provider, model, tokens, serviceTier = null) {
   if (!tokens || !provider || !model) return { total: 0, priced: false, components: null };
   try {
     const { getPricingForModel } = await import("./pricingRepo.js");
@@ -135,8 +135,9 @@ async function calculateCost(provider, model, tokens) {
     // Delegate the actual math to the single source of truth (avoids the two
     // copies drifting apart — see open-sse/providers/pricing.js for the
     // cache-inclusive prompt_tokens convention this assumes).
-    const { calculateCostBreakdown } = await import("open-sse/providers/pricing.js");
-    const components = calculateCostBreakdown(tokens, pricing);
+    const { calculateCostBreakdown, applyServiceTierToPrice } = await import("open-sse/providers/pricing.js");
+    const effective = applyServiceTierToPrice(pricing, serviceTier);
+    const components = calculateCostBreakdown(tokens, effective);
     return { total: components.total, priced: true, components };
   } catch (e) {
     console.error("Error calculating cost:", e);
@@ -238,7 +239,7 @@ export async function saveRequestUsage(entry) {
     const db = await getAdapter();
 
     if (!entry.timestamp) entry.timestamp = new Date().toISOString();
-    const costInfo = await calculateCost(entry.provider, entry.model, entry.tokens);
+    const costInfo = await calculateCost(entry.provider, entry.model, entry.tokens, entry.meta?.serviceTier);
     entry.cost = costInfo.total;
     entry.priced = costInfo.priced;
     entry.costComponents = costInfo.components;

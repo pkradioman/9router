@@ -25,7 +25,7 @@ import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
-import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { stripModelContextMarker, stripServiceTierMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 
@@ -52,10 +52,11 @@ export async function handleChat(request, clientRawRequest = null) {
       headers: Object.fromEntries(request.headers.entries())
     };
   }
-  // Claude Code marks a 1M-context request as `<model>[1m]`; the marker matches
-  // no combo, alias or provider/model pair, so it must not reach resolution.
-  // The capability travels in the anthropic-beta header, forwarded as-is.
-  const { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
+  // Clients annotate the model name to switch a capability on without changing
+  // the model: `[1m]` (Claude Code 1M context) and `[fast]` (Codex Fast mode).
+  // Markers match no combo, alias or provider/model pair, so they must be
+  // stripped before resolution and re-applied as request fields downstream.
+  const { model: modelStr, contextMarker, serviceTier } = stripModelContextMarker(body.model);
   if (contextMarker) body.model = modelStr;
 
   const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
@@ -184,14 +185,34 @@ export async function handleChat(request, clientRawRequest = null) {
     });
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
+  const requestedModelTag = [contextMarker ? `[${contextMarker}]` : "", serviceTier ? "[fast]" : ""].join("");
+  return handleSingleModelChat(
+    body,
+    modelStr,
+    clientRawRequest,
+    request,
+    apiKey,
+    requestedModelTag ? `${modelStr.slice(modelStr.indexOf("/") + 1)}${requestedModelTag}` : null,
+    serviceTier
+  );
 }
 
 /**
  * Handle single model chat request
  */
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, serviceTier = null) {
   const modelInfo = await getModelInfo(modelStr);
+
+  // A model alias may point at a marked id ("fast-astra" → "cx/gpt-6-astra[fast]").
+  // The entry parser already ran on the name the client sent, so a marker that
+  // only exists in the alias target is still unparsed here — fold it in now.
+  // "[1m]" is kept on the model (it selects its own registry entry); only
+  // "[fast]" turns into the service-tier request field.
+  const aliasMarked = stripServiceTierMarker(modelInfo.model);
+  if (aliasMarked.serviceTier) {
+    modelInfo.model = aliasMarked.model;
+    serviceTier ||= aliasMarked.serviceTier;
+  }
 
   // If provider is null, this might be a combo name - check and handle
   if (!modelInfo.provider) {
@@ -344,6 +365,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       providerOverrides: (chatSettings.providerOverrides || {})[provider] || null,
       // Detect source format by endpoint + body
       sourceFormatOverride: request?.url ? detectFormatByEndpoint(new URL(request.url).pathname, body) : null,
+      // "[fast]" model marker → upstream service_tier (only providers that accept it)
+      serviceTier,
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
           ...newCreds,
