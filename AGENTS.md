@@ -259,10 +259,16 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.130**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.130** (installed 2026-11-30, tagged `fork-v0.5.130`); data dir
-  `%APPDATA%\9router`. Staging runs 0.5.129 on `127.0.0.1:20129` with
+- Source version **0.5.131**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Windows production runs **0.5.131** (installed 2026-11-30, tagged `fork-v0.5.131`); data dir
+  `%APPDATA%\9router`. Staging runs 0.5.131 on `127.0.0.1:20129` with
   `%APPDATA%\9router-staging`.
+- gpt-6.2 pricing (0.5.131): `MODEL_PRICING` gains `gpt-6.2-sol` (in 2 / out 10 / cached 0.1 /
+  reasoning 10 / cache_creation 2.5 per 1M) and `gpt-6.2-astra` (in 8 / out 40 / …), sourced from
+  the models.dev `openai` listing; long-context premium not modelled (one rate per model).
+  Fast mode on these ids prices at 1.5×. Verified in production: `cx/gpt-6.2-sol` → 200 priced
+  (0.000918), `cx/gpt-6.2-sol[fast]` → 200 `serviceTier: priority` cost 0.001377 = exactly 1.5×.
+  Historical gpt-6.2-sol rows written on 0.5.130 stay `priced:false` (deliberately not backfilled).
 - Codex Fast mode (`[fast]` marker, 0.5.130): any client appends `[fast]` to a Codex model
   (`cx/gpt-6.1-terra[fast]`, composable with `[1m]` → `…[1m][fast]`) and 9router sends
   `service_tier:"priority"` upstream; clients with their own `service_tier` keep it. A model
