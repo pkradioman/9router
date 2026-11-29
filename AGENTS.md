@@ -259,10 +259,17 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.129**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.129** (installed 2026-11-28, tagged `fork-v0.5.129`); data dir
-  `%APPDATA%\9router`. Staging runs the same build on `127.0.0.1:20129` with
+- Source version **0.5.130**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Windows production runs **0.5.130** (installed 2026-11-30, tagged `fork-v0.5.130`); data dir
+  `%APPDATA%\9router`. Staging runs 0.5.129 on `127.0.0.1:20129` with
   `%APPDATA%\9router-staging`.
+- Codex Fast mode (`[fast]` marker, 0.5.130): any client appends `[fast]` to a Codex model
+  (`cx/gpt-6.1-terra[fast]`, composable with `[1m]` → `…[1m][fast]`) and 9router sends
+  `service_tier:"priority"` upstream; clients with their own `service_tier` keep it. A model
+  alias may also target a marked id (`fast-astra` → `cx/gpt-6-astra[fast]`), re-parsed after
+  resolution. Usage rows record `meta.serviceTier` and price the tier at 1.5× (priority).
+  Verified in production: `cx/gpt-6.1-terra[fast]` → 200, `serviceTier: priority`, cost exactly
+  1.5× the base row. Codex CLI itself needs no marker (it sets the tier from its own config).
 - Cloudflare: `cloudflare-ai` honours `providerSpecificData.gatewayId` (AI Gateway
   `/compat/chat/completions` + `cf-aig-authorization`); the production connection `k-0` uses
   `gatewayId=proxy`, so `custom-token-router/...` custom-provider models route. Test/validate
