@@ -4,7 +4,7 @@ Fork workflow for `pkradioman/9router`. Read `CLAUDE.md` first for architecture 
 `open-sse/AGENTS.md` before touching the router engine. This file covers what is
 specific to this fork, how it is built, and how upstream is merged.
 
-Last updated: 2026-11-28
+Last updated: 2026-12-02
 
 ## Local copy
 
@@ -115,8 +115,10 @@ Rules:
   from Git Bash by hand, `/S` becomes a path, NSIS opens the assisted wizard, and that wizard
   closes the running app on start — production goes down before anything is installed. That
   happened twice; do not reintroduce a raw `setup.exe /S` step. The script also fails if a
-  setup process is already running, if the install dir mtime did not change, or if
-  `/api/version` does not report the new version.
+  setup process is already running, if the installed `package.json` version did not change,
+  or if `/api/version` does not report the new version. (It does not use file mtime:
+  electron-builder stamps installed files with the archive's timestamps, so a good install
+  leaves `9Router.exe` mtime at build time.)
 
 ## Staging → production
 
@@ -259,10 +261,19 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.131**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.131** (installed 2026-11-30, tagged `fork-v0.5.131`); data dir
-  `%APPDATA%\9router`. Staging runs 0.5.131 on `127.0.0.1:20129` with
+- Source version **0.5.132**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Windows production runs **0.5.132** (installed 2026-12-02, tagged `fork-v0.5.132`); data dir
+  `%APPDATA%\9router`. Staging runs 0.5.132 on `127.0.0.1:20129` with
   `%APPDATA%\9router-staging`.
+- Custom OpenAI-compatible thinking (0.5.132): a custom `openai-compatible-*` node always emits
+  the OpenAI wire (`reasoning_effort`), never the model-name-implied family shape
+  (`thinking:{type}`). Fixes 422 `extra_forbidden` when a Mistral-host node routed a
+  deepseek-named model (Mistral view quota was charged to the wrong key because the request
+  422'd rather than being accepted). `paramSupport` also strips `thinking`/`thinking_budget`/
+  `enable_thinking` for any node whose baseUrl host resolves to `api.mistral.ai`. Verified in
+  production: `mistral-vibe/deepseek-v4-1-flash-1017` stream + non-stream → 200, usage rows
+  priced with saver v=1; built-in providers unaffected (`thinking-format-override.test.js`
+  5/5, `param-support` 19/19, `usage-costs`, `stream-termination` all green).
 - gpt-6.2 pricing (0.5.131): `MODEL_PRICING` gains `gpt-6.2-sol` (in 2 / out 10 / cached 0.1 /
   reasoning 10 / cache_creation 2.5 per 1M) and `gpt-6.2-astra` (in 8 / out 40 / …), sourced from
   the models.dev `openai` listing; long-context premium not modelled (one rate per model).

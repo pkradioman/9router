@@ -82,7 +82,7 @@ if (CHECK_ONLY) {
   process.exit(0);
 }
 
-const startedAt = Date.now();
+const beforeVersion = installedVersion();
 console.log(`installing ${version} silently...`);
 const exitCode = await new Promise((resolve, reject) => {
   const child = spawn(SETUP, ["/S"], { stdio: "ignore", windowsHide: true });
@@ -98,11 +98,11 @@ const exitCode = await new Promise((resolve, reject) => {
 }).catch((err) => fail(err.message));
 
 if (exitCode !== 0) fail(`installer exit code ${exitCode}`);
-if (fs.statSync(APP_EXE).mtimeMs < startedAt - 2000) fail("install dir was not updated — install did not run");
-pass(`install dir updated (${path.basename(APP_EXE)})`);
 
+// Version check, not file mtime: electron-builder stamps installed files with the
+// archive's timestamps, so a successful install leaves 9Router.exe's mtime at build time.
 const iv = installedVersion();
-if (iv !== version) fail(`installed package.json says ${iv}, expected ${version}`);
+if (iv !== version) fail(`installed package.json says ${iv} (was ${beforeVersion}), expected ${version}`);
 pass(`installed version ${iv}`);
 
 if (!(await api("/api/version"))) {
