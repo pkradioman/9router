@@ -108,3 +108,4 @@ build.log
 desktop-app/
 desktop-dist/
 dist-electron/
+dist-electron-*/
