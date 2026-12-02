@@ -148,6 +148,14 @@ function resolveFormat(targetFormat, model, provider, providerThinkingFormat = n
   if (transportFmt) return transportFmt;
   const providerFmt = provider ? PROVIDERS[provider]?.thinkingFormat : null;
   if (providerFmt) return providerFmt;
+  // A custom OpenAI-compatible node speaks the OpenAI wire, whatever the model NAME
+  // suggests. The capability patterns describe the model's native API family (e.g.
+  // a "deepseek-v4" id -> thinking:{type:enabled}); but a strict host behind the
+  // node (Mistral rejects any unknown field with 422 extra_forbidden) only accepts
+  // the standard `reasoning_effort`. Emitting the family shape here is what leaked
+  // `thinking` to api.mistral.ai. Respect an explicit connection override (handled
+  // above via providerThinkingFormat) and non-chat wires (responses keeps its own).
+  if (isOpenAICompatibleNode(provider) && targetFormat === "openai") return "openai";
   const caps = getCapabilitiesForModel(provider, model);
   if (targetFormat === "antigravity") {
     if (caps.thinkingFormat === "claude-adaptive") return "gemini-level";

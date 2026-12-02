@@ -28,7 +28,12 @@ const STRIP_RULES = [
   // multi-turn combo. Providers that *require* the field (DeepSeek, Kimi) are
   // handled by reasoningContentInjector and are not listed here.
   { provider: "groq", dropMessageFields: ["reasoning_content", "reasoning", "reasoning_details"] },
-  { provider: "mistral", dropMessageFields: ["reasoning_content", "reasoning", "reasoning_details"] },
+  // Mistral's strict schema (Pydantic extra_forbidden) rejects the DeepSeek-style
+  // top-level `thinking:{type}` object with 422, even when reached through a custom
+  // OpenAI-compatible node. It DOES understand reasoning_effort, so only the family
+  // shape is dropped here. Host-scoped: matches the built-in provider and any node
+  // whose baseUrl host is api.mistral.ai.
+  { provider: "mistral", dropMessageFields: ["reasoning_content", "reasoning", "reasoning_details"], drop: ["thinking", "thinking_budget", "enable_thinking"] },
   { provider: "cerebras", dropMessageFields: ["reasoning_content", "reasoning", "reasoning_details"] },
   // NVIDIA NIM treats `reasoning` and `reasoning_content` as aliases for one
   // field; sending both makes its deserializer report a duplicate field. Keep
