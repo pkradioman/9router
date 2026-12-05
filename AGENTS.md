@@ -267,10 +267,20 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.133**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.133** (installed 2026-12-05, tagged `fork-v0.5.133`); data dir
-  `%APPDATA%\9router`. Staging runs 0.5.133 on `127.0.0.1:20129` with
+- Source version **0.5.134**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Windows production runs **0.5.134** (installed 2026-12-05, tagged `fork-v0.5.134`); data dir
+  `%APPDATA%\9router`. Staging runs 0.5.134 on `127.0.0.1:20129` with
   `%APPDATA%\9router-staging`.
+- Desktop diagnostics (0.5.134): `electron/main.js` logs the quit source
+  (`tray`/`menu`/`session-end`/`os-or-unknown`), `render-process-gone`/`child-process-gone`,
+  and an `alive port=…` heartbeat every 5 min. An external kill shows as a heartbeat gap
+  with no `quit` line. Added after production went down twice (2026-12-05 ~04:50Z and
+  ~05:08Z) with no WER entry, crash dump, Defender hit, event-log entry, reboot, or
+  `uncaughtException` line; cause still unattributed. Neither packaging (`electron-builder`
+  has no process-kill code) nor `scripts/desktop-install.mjs --check` can stop the running
+  app — only the installer itself. Watch `%APPDATA%\9router\desktop\desktop.log` on the next
+  exit. Staging 0.5.134 verified: healthy, `nexus/auto` request → 200, usage row priced with
+  components summing to total.
 - Stream default (0.5.133): a request with **no `stream` field** is now non-streaming, matching
   OpenAI's default. The old default treated it as SSE, so an upstream that answered plain JSON
   (the outbound body carried no stream flag either) was forwarded verbatim by the passthrough
