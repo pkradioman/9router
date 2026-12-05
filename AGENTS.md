@@ -4,7 +4,7 @@ Fork workflow for `pkradioman/9router`. Read `CLAUDE.md` first for architecture 
 `open-sse/AGENTS.md` before touching the router engine. This file covers what is
 specific to this fork, how it is built, and how upstream is merged.
 
-Last updated: 2026-12-02
+Last updated: 2026-12-05
 
 ## Local copy
 
@@ -110,6 +110,12 @@ Rules:
   Every build is exercised on the staging instance first, and the production install waits
   for the owner's explicit go-ahead (see Staging → production).
 - `desktop-app/` and `desktop-dist/` are build outputs; never commit them.
+- If `desktop:pack:win` fails with `EBUSY ... default_app.asar` inside the repo (a workspace
+  watcher holds the extracted Electron files; even a fresh `dist-electron-*` dir reproduces
+  it), package outside the repo instead:
+  `npx electron-builder --win nsis portable --config electron-builder.yml -c.win.signAndEditExecutable=true -c.directories.output=%LOCALAPPDATA%\Temp\9r-pack-<version>`,
+  then copy `9Router-<version>-setup.exe`, its `.blockmap`, the portable exe and `latest.yml`
+  into `dist-electron/` so the install scripts find them.
 - **Only `npm run desktop:install:win` installs production.** It spawns the NSIS setup with
   argv `["/S"]` directly (no shell), so MSYS cannot rewrite the flag into a path. If invoked
   from Git Bash by hand, `/S` becomes a path, NSIS opens the assisted wizard, and that wizard
@@ -261,10 +267,21 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.132**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.132** (installed 2026-12-02, tagged `fork-v0.5.132`); data dir
-  `%APPDATA%\9router`. Staging runs 0.5.132 on `127.0.0.1:20129` with
+- Source version **0.5.133**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Windows production runs **0.5.133** (installed 2026-12-05, tagged `fork-v0.5.133`); data dir
+  `%APPDATA%\9router`. Staging runs 0.5.133 on `127.0.0.1:20129` with
   `%APPDATA%\9router-staging`.
+- Stream default (0.5.133): a request with **no `stream` field** is now non-streaming, matching
+  OpenAI's default. The old default treated it as SSE, so an upstream that answered plain JSON
+  (the outbound body carried no stream flag either) was forwarded verbatim by the passthrough
+  stream and terminated with a stray `data: [DONE]` under `text/event-stream`. Streaming now
+  happens only when asked explicitly (`stream:true`), on an always-SSE source format
+  (antigravity/gemini/gemini-cli), for a `forceStream` provider (which converts SSE→JSON), or
+  when `Accept` prefers SSE over JSON (`resolveClientStreaming` in
+  `open-sse/config/runtimeConfig.js`, used at `open-sse/handlers/chatCore.js`). Verified on
+  staging and production: `nexus/auto` with no `stream` → 200 `application/json`, no `[DONE]`;
+  `stream:true` → SSE ending `data: [DONE]`; `cx/gpt-6.2-sol` (forceStream) no `stream` → 200
+  JSON; usage rows priced (`client-streaming-default.test.js` 8/8).
 - Custom OpenAI-compatible thinking (0.5.132): a custom `openai-compatible-*` node always emits
   the OpenAI wire (`reasoning_effort`), never the model-name-implied family shape
   (`thinking:{type}`). Fixes 422 `extra_forbidden` when a Mistral-host node routed a
