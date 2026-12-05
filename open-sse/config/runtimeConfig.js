@@ -122,6 +122,17 @@ export const TOKEN_SAVER_HEADER = "x-9router-token-saver";
 // so a stray suffix can't inject a field its API rejects.
 export const SERVICE_TIER_PROVIDERS = new Set(["codex", "openai", "azure"]);
 
+// Whether the client wants an SSE response. A missing `stream` field must not
+// silently mean SSE: OpenAI's default is stream:false, and a chat-completions
+// upstream then answers with plain JSON, which the passthrough SSE path would
+// forward verbatim and terminate with `data: [DONE]` (JSON + stray sentinel).
+// Stream only when asked explicitly, on a wire that is always SSE, or via Accept.
+export function resolveClientStreaming({ bodyStream, sourceAlwaysStreams, providerRequiresStreaming, clientPrefersSSE, clientPrefersJson }) {
+  if (providerRequiresStreaming || sourceAlwaysStreams || bodyStream === true) return true;
+  if (bodyStream === false) return false;
+  return clientPrefersSSE && !clientPrefersJson;
+}
+
 // Retry config for 429 responses (legacy - kept for backward compatibility)
 export const RETRY_CONFIG = {
   maxAttempts: 2,
