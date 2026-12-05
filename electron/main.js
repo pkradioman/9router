@@ -5,6 +5,9 @@ const net = require("node:net");
 
 const PREFERRED_PORT = 20128;
 const HEALTH_TIMEOUT_MS = 60_000;
+// Periodic "alive" line so a silent exit (external kill, crash before logging)
+// is visible as a gap between heartbeats instead of an unexplained stop.
+const HEARTBEAT_MS = 5 * 60_000;
 
 const serverDir = app.isPackaged
   ? path.join(process.resourcesPath, "app", "runtime")
@@ -47,10 +50,20 @@ process.on("uncaughtException", (err) => {
   app.exit(1);
 });
 
+// A renderer/gpu/utility crash that Electron survives still explains a window
+// that stops updating, so record it next to the quit lines.
+app.on("render-process-gone", (_event, _webContents, details) => {
+  logLine("render-process-gone", details?.reason || "unknown");
+});
+app.on("child-process-gone", (_event, details) => {
+  logLine("child-process-gone", `${details?.type || "unknown"}:${details?.reason || "unknown"}`);
+});
+
 let win = null;
 let tray = null;
 let port = PREFERRED_PORT;
 let quitting = false;
+let quitSource = null;
 
 function portFree(p) {
   return new Promise((resolve) => {
@@ -136,6 +149,10 @@ function createWindow() {
     event.preventDefault();
     win.hide();
   });
+  win.on("session-end", () => {
+    quitSource = quitSource || "session-end";
+    logLine("session-end", "windows shutdown/logoff", `port=${port}`);
+  });
 }
 
 function createTray() {
@@ -152,7 +169,7 @@ function createTray() {
     { type: "separator" },
     { label: "Auto-start at login", type: "checkbox", checked: app.getLoginItemSettings().openAtLogin, click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, openAsHidden: true }) },
     { type: "separator" },
-    { label: "Quit 9Router", click: quit },
+    { label: "Quit 9Router", click: () => quit("tray") },
   ]);
   if (process.platform === "linux") {
     tray.setContextMenu(menu);
@@ -186,7 +203,8 @@ function createTray() {
   logLine("tray ready", `port=${port}`);
 }
 
-function quit() {
+function quit(source = "other") {
+  quitSource = quitSource || source;
   quitting = true;
   app.quit();
 }
@@ -198,7 +216,7 @@ function createAppMenu() {
     Menu.buildFromTemplate([
       {
         label: "File",
-        submenu: [{ label: "Quit 9Router", accelerator: "CmdOrCtrl+Q", click: quit }],
+        submenu: [{ label: "Quit 9Router", accelerator: "CmdOrCtrl+Q", click: () => quit("menu") }],
       },
       {
         label: "View",
@@ -241,6 +259,8 @@ if (!app.requestSingleInstanceLock()) {
     createAppMenu();
     createWindow();
     createTray();
+    const heartbeat = setInterval(() => logLine("alive", `port=${port}`), HEARTBEAT_MS);
+    heartbeat.unref?.();
 
     app.on("activate", () => {
       if (!win) createWindow();
@@ -255,5 +275,8 @@ if (!app.requestSingleInstanceLock()) {
 
   // Keep running in the tray when the window closes.
   app.on("window-all-closed", () => {});
-  app.on("before-quit", () => { quitting = true; });
+  app.on("before-quit", () => {
+    quitting = true;
+    logLine("quit", `source=${quitSource || "os-or-unknown"}`, `port=${port}`);
+  });
 }
