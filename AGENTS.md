@@ -275,12 +275,21 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.138**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.138** (installed 2026-12-09, tagged `fork-v0.5.138`); data dir
+- Source version **0.5.139**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Windows production runs **0.5.139** (installed 2026-12-09, tagged `fork-v0.5.139`); data dir
   `%APPDATA%\9router`. Install verified: route cache cleared for the new build, healthy,
-  tray ready, and a real `vibe/deepseek-v4-1-flash-1017` request returned 200 with a priced
-  `usageHistory` row (`input + output = total`, `meta.saver.v=1`). Staging also runs 0.5.138
-  on `127.0.0.1:20129` with `%APPDATA%\9router-staging`.
+  tray ready, and a real `vibe/deepseek-v4-1-flash-1017` session returned 200 with priced
+  `usageHistory` rows (`meta.saver.v=1`; warm turn prompt 15625 / cached 15616 → 0.0000472).
+  Staging also runs 0.5.139 on `127.0.0.1:20129` with `%APPDATA%\9router-staging`.
+- Vibe cached-token accounting (0.5.139): the ACP prompt result's `cachedReadTokens` is now
+  emitted as `cached_tokens` + `prompt_tokens_details.cached_tokens` in the executor's final
+  usage chunk, so warm sessions price the cache-read portion at the `cached` rate instead of
+  full input (≈34× lower on a 99%-cached continuation; the old rows overcharged ≈41×).
+  Client-facing usage is +2000 tokens over the DB figure by design (`addBufferToUsage` in
+  `open-sse/utils/stream.js`); cost and `usageHistory` use the unbuffered numbers.
+- Sandbox copy: `boxd machine cp vm:/path ./file` with an explicit destination. The older
+  `cp … - > file` under `cmd /c` silently left a stale tarball on 2026-12-09 (0.5.136 while
+  the sandbox had 0.5.139); always compare sha256 after copying.
 - Vibe provider hardening (epic #2, closed; children #3–#8 closed 2026-12-08/09): 30-case
   stress suite in `tests/stress/vibe-stress.mjs` (`--plan` required, spends Vibe quota).
   Final 0.5.138 sweep: 26 holds, t6 inconclusive by construction (capture only fires from a
