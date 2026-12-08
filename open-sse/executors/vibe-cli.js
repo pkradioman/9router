@@ -688,10 +688,15 @@ export class VibeCliExecutor extends BaseExecutor {
           } else {
             const promptTokens = usage?.inputTokens ?? Math.ceil(promptText.length / 4);
             const completionTokens = usage?.outputTokens ?? Math.ceil(totalText.length / 4);
+            const cachedTokens = usage?.cachedReadTokens || 0;
             emitChunk({}, finishReason, {
               prompt_tokens: promptTokens,
               completion_tokens: completionTokens,
               total_tokens: usage?.totalTokens ?? promptTokens + completionTokens,
+              ...(cachedTokens > 0 && {
+                cached_tokens: cachedTokens,
+                prompt_tokens_details: { cached_tokens: cachedTokens },
+              }),
               estimated: !usage,
             });
           }
