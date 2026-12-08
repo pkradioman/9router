@@ -126,6 +126,56 @@ Rules:
   electron-builder stamps installed files with the archive's timestamps, so a good install
   leaves `9Router.exe` mtime at build time.)
 
+### Linux AppImage (`ubuntu-dell`)
+
+The box has no installer; the AppImage is the app. Build it on the sandbox (Windows cannot
+target Linux), copy it back **before** stopping the VM, and verify sha256:
+
+```bash
+boxd machine start rerun-build
+boxd machine exec rerun-build --timeout 3000 -- bash -lc '
+  cd ~/9router && git fetch -q && git reset -q --hard origin/fork/main &&
+  rm -rf desktop-dist desktop-app .next dist-electron &&
+  npm ci --no-audit --no-fund 2>&1 | tail -2 &&
+  NEXT_DIST_DIR=desktop-dist NEXT_TELEMETRY_DISABLED=1 NODE_OPTIONS=--max-old-space-size=8192 npm run build 2>&1 | tail -5 &&
+  node scripts/desktop-prepare.mjs 2>&1 | tail -1 &&
+  npx electron-builder --linux AppImage --x64 --config electron-builder.yml 2>&1 | tail -8 &&
+  sha256sum dist-electron/*.AppImage'
+boxd machine cp rerun-build:/home/boxd/9router/dist-electron/9Router-<ver>-x86_64.AppImage ./9Router-<ver>-x86_64.AppImage
+boxd machine stop rerun-build
+```
+
+Host alias is `radioman@ubuntu-dell.local` (the known_hosts entry is `.local`, not
+`ubuntu-dell`). Stage a per-version dir and repoint the desktop entry (data dir
+`~/.local/share/9router-linux-desktop`):
+
+```bash
+V=<ver>; F=9Router-$V-x86_64.AppImage
+scp $F radioman@ubuntu-dell.local:/tmp/$F
+ssh radioman@ubuntu-dell.local "
+  mkdir -p ~/.local/opt/9router-$V && mv /tmp/$F ~/.local/opt/9router-$V/9Router.AppImage &&
+  cp /tmp/9router-$V-icon.png ~/.local/opt/9router-$V/icon.png && chmod +x ~/.local/opt/9router-$V/9Router.AppImage &&
+  sed -i 's#9router-[0-9.]*#9router-$V#g' ~/.local/share/applications/9router-linux.desktop"
+```
+
+Restart: Electron holds a single-instance lock, so stop the old build first, then relaunch
+inside the GNOME/Wayland session. Pass that session's env (read it from
+`/proc/<pid>/environ` of the running instance) and detach stdio, or the ssh channel hangs
+on the launched app's inherited pipes:
+
+```bash
+ssh radioman@ubuntu-dell.local 'kill -TERM <old-pid>; sleep 3; ss -ltn | grep 20128 || echo free'
+ssh radioman@ubuntu-dell.local 'env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_SESSION_TYPE=wayland \
+  setsid -f gtk-launch 9router-linux </dev/null >/dev/null 2>&1'
+```
+
+Verify: `/api/version` + `/api/health` on 20128, `~/.config/9router/desktop/desktop.log`
+shows `route cache cleared for new build …` / `healthy` / `tray ready`, and one real
+`nexus/auto` request writes a priced `usageHistory` row (key read from
+`~/.local/share/9router-linux-desktop/db/data.sqlite`, never printed). Keep the previous
+version dir for rollback.
+
 ## Staging → production
 
 | | Production | Staging |
@@ -395,11 +445,14 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `usageHistory` rows `provider: cloudflare-ai` with cost components summing to total; badge
   rendered on the staging dashboard. The first request against a freshly seeded staging DB
   wrote no usage row (seen again on 0.5.129); the next requests do.
-- Ubuntu x64 AppImage **0.5.139** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.139/`
+- Ubuntu x64 AppImage **0.5.141** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.141/`
   with `~/.local/share/applications/9router-linux.desktop` repointed (data
   `~/.local/share/9router-linux-desktop`); relaunched 2026-12-09 via `gtk-launch` in the
-  GNOME/Wayland session, health ok, tray ready, `/api/version` = 0.5.139 on 20128. 0.5.134
-  dir kept for rollback. Headless verify passed earlier (`nexus/auto` chat 200, priced row).
+  GNOME/Wayland session. Artifact `9Router-0.5.141-x86_64.AppImage` (146,220,614 bytes,
+  sha256 `f16d21a6…`), built on `rerun-build` and hash-verified on the host. Verified:
+  route cache cleared for the new build, healthy, tray ready, `/api/version` 0.5.141,
+  `nexus/auto` 200 in 4.1s with a priced row (cost 0.000952, components sum to total,
+  saver v=1). 0.5.139 dir kept for rollback.
 - Saver measurement so far: 28 instrumented rows, all caveman ON, RTK hit on 27 of them
   (~402 KB prompt bytes removed).
 - Pending, not started: caveman OFF cohort needs a comparable window before the Token Saver
