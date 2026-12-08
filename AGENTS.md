@@ -147,8 +147,29 @@ after unpacking `desktop-app.tgz`):
 cd desktop-app/runtime
 PORT=20129 HOSTNAME=127.0.0.1 DATA_DIR="$APPDATA\\9router-staging" \
   nohup node custom-server.js > "$APPDATA/9router-staging/staging.log" 2>&1 &
-# stop: kill that node PID (netstat -ano | findstr :20129)
 ```
+
+Staging lifecycle rules:
+
+- Staging is a **transient verification instance**, not a service. Start it for the checks,
+  stop it when the task is promoted or abandoned. Never leave it running "for review" —
+  production 0.5.141 serves review traffic, and an idle staging holds ~200 MB plus whatever
+  its ACP child grew to.
+- Stop it by the listening PID, and verify the port went free:
+
+  ```bash
+  netstat -ano | grep -E ':20129\s'          # take the PID column
+  taskkill //PID <pid> //F                   # double slashes: MSYS path mangling
+  netstat -ano | grep -E ':20129\s' || echo "port 20129 free"
+  ```
+
+- Killing the node process also stops its `vibe-acp` child (it is a direct child; no orphan
+  is left after a clean kill). Do not kill `vibe-acp`/`python` processes whose parent is
+  `9Router.exe` (PID check first) — that is production and it idle-stops on its own.
+- Stop staging before `rm -rf desktop-app` — the running process holds files in that tree
+  (`Device or resource busy`).
+- The Definition of done includes "staging stopped": a finished task leaves 20128 up and
+  20129 free.
 
 The staging checks before asking for the production install:
 
@@ -173,6 +194,7 @@ A task is finished only when all of these are true:
 - [ ] owner confirmed the promotion
 - [ ] `npm run desktop:install:win` installed `dist-electron/9Router-<version>-setup.exe` and verified it
 - [ ] app relaunched and every row of the verification table below passes
+- [ ] staging instance stopped (20129 free, production untouched)
 - [ ] version tagged `fork-v<version>` + pushed
 - [ ] `AGENTS.md` → Current state reflects the new version and what is still pending
 
