@@ -303,7 +303,7 @@ export function ensureMcpServer(log) {
 
 // ─── ACP client (one process for the whole 9router lifetime) ────────────────
 
-class VibeAcpClient {
+export class VibeAcpClient {
   constructor(log) {
     this.log = log;
     this.child = null;
@@ -312,6 +312,7 @@ class VibeAcpClient {
     this.pending = new Map();
     this.sessions = new Map();
     this.turnBySession = new Map();
+    this.modelWriteChain = Promise.resolve();
     this.onExit = null;
   }
 
@@ -446,6 +447,14 @@ class VibeAcpClient {
     }
   }
 
+  // set_config_option writes the global user-toml; concurrent writers contend on
+  // the same file and hit RPC timeouts, so writes happen one at a time.
+  _withModelLock(fn) {
+    const run = this.modelWriteChain.then(fn, fn);
+    this.modelWriteChain = run.catch(() => {});
+    return run;
+  }
+
   async openSession({ cwd, mcpUrl, model, turn }) {
     const result = await this._rpc("session/new", {
       cwd,
@@ -459,8 +468,14 @@ class VibeAcpClient {
       this.log?.info?.("VIBE", `set_mode ask failed: ${err.message}`);
     }
     if (model) {
+      // session/new already reports the active model; skip a redundant write
+      // (it targets the shared global config, not this session).
+      const currentModel = (result?.configOptions || []).find((opt) => opt.id === "model")?.currentValue;
       try {
-        await this._rpc("session/set_config_option", { sessionId, configId: "model", value: model });
+        if (model !== currentModel) {
+          await this._withModelLock(() =>
+            this._rpc("session/set_config_option", { sessionId, configId: "model", value: model }));
+        }
       } catch (err) {
         this.log?.info?.("VIBE", `set model ${model} failed: ${err.message}`);
         // A silent fallback answers with a different model under the requested
