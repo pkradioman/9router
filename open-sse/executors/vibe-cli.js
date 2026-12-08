@@ -579,7 +579,7 @@ export class VibeCliExecutor extends BaseExecutor {
       .digest("hex");
     // ACP prompt text is the only knob; these OpenAI fields have no harness
     // equivalent, so say so in the log instead of dropping them silently.
-    const ignoredParams = ["max_tokens", "max_completion_tokens", "stop", "n", "temperature", "top_p", "presence_penalty", "frequency_penalty", "seed"]
+    const ignoredParams = ["max_tokens", "max_completion_tokens", "n", "temperature", "top_p", "presence_penalty", "frequency_penalty", "seed"]
       .filter((k) => b[k] !== undefined && b[k] !== null);
     if (ignoredParams.length) log?.info?.("VIBE", `ignored params: ${ignoredParams.join(",")}`);
     const jsonInstruction = b.response_format?.type === "json_object"
@@ -621,7 +621,7 @@ export class VibeCliExecutor extends BaseExecutor {
           emit(`data: ${JSON.stringify(chunk)}\n\n`);
         };
 
-        const emitDelta = (text) => {
+        const emitRaw = (text) => {
           if (!roleEmitted) {
             emitChunk({ role: "assistant", content: "" });
             roleEmitted = true;
@@ -630,8 +630,46 @@ export class VibeCliExecutor extends BaseExecutor {
           emitChunk({ content: text });
         };
 
+        // OpenAI `stop`: the transport has no stop parameter, so trim locally.
+        // Hold back the longest possible prefix of a stop string across chunks.
+        const stopSeqs = (Array.isArray(b?.stop) ? b.stop : typeof b?.stop === "string" ? [b.stop] : [])
+          .filter((s) => typeof s === "string" && s.length > 0);
+        const stopHold = stopSeqs.length ? Math.max(...stopSeqs.map((s) => s.length)) - 1 : 0;
+        let stopBuffer = "";
+        let stopped = false;
+
+        const emitDelta = (text) => {
+          if (stopped) return;
+          if (!stopSeqs.length) return emitRaw(text);
+          stopBuffer += text;
+          let cut = -1;
+          for (const s of stopSeqs) {
+            const i = stopBuffer.indexOf(s);
+            if (i !== -1 && (cut === -1 || i < cut)) cut = i;
+          }
+          if (cut !== -1) {
+            const keep = stopBuffer.slice(0, cut);
+            stopBuffer = "";
+            stopped = true;
+            if (keep) emitRaw(keep);
+            finish(null, "stop");
+            return;
+          }
+          if (stopBuffer.length > stopHold) {
+            const emitText = stopBuffer.slice(0, stopBuffer.length - stopHold);
+            stopBuffer = stopBuffer.slice(-stopHold);
+            if (emitText) emitRaw(emitText);
+          }
+        };
+
         const finish = (error, finishReason = "stop") => {
           if (finished) return;
+          finished = true;
+          if (!error && !stopped && stopBuffer) {
+            const rest = stopBuffer;
+            stopBuffer = "";
+            emitRaw(rest);
+          }
           finished = true;
           if (callsTimer) {
             clearTimeout(callsTimer);
@@ -672,7 +710,14 @@ export class VibeCliExecutor extends BaseExecutor {
 
         const flushCalls = () => {
           if (finished || !pendingCalls.length) return;
-          const calls = pendingCalls.splice(0, pendingCalls.length);
+          const all = pendingCalls.splice(0, pendingCalls.length);
+          // OpenAI parallel_tool_calls:false means the client can only parse one
+          // call per turn. Relay the first and drop the rest; the model re-asks
+          // for the next step after the client sends this result back.
+          const calls = b?.parallel_tool_calls === false ? all.slice(0, 1) : all;
+          if (calls.length < all.length) {
+            log?.info?.("VIBE", `parallel_tool_calls:false — relayed 1 of ${all.length} calls`);
+          }
           if (!roleEmitted) {
             emitChunk({ role: "assistant", content: null });
             roleEmitted = true;
