@@ -242,16 +242,24 @@ and shows the old version while `/api/version` reports the new one.
 
 ## Tests
 
-The suite is not all-green on a plain checkout (see `CLAUDE.md`). Use the alias config for
-anything that imports `@/` or `open-sse/`:
+The suite is not all-green on a plain checkout (see `CLAUDE.md`). The alias config is
+`tests/vitest.config.js`. `vitest` is not a repo dependency, and the sandbox install is
+production-only, so install it first — with `npx vitest` the config import fails on
+`vitest/config`:
 
 ```bash
-npx vitest run --config <alias-config> \
+npm i --no-save vitest
+./node_modules/.bin/vitest run --config tests/vitest.config.js \
   tests/unit/usage-costs.test.js tests/unit/stream-termination.test.js \
   tests/unit/token-saver-stats.test.js tests/unit/content-chunks.test.js \
   tests/unit/param-support.test.js tests/unit/thinking-format-override.test.js \
-  tests/unit/mistral-claude-stream.test.js tests/unit/mistral-large-context.test.js
+  tests/unit/mistral-claude-stream.test.js tests/unit/mistral-large-context.test.js \
+  tests/unit/vibe-cli-prompt.test.js
 ```
+
+`tests/stress/vibe-stress.mjs` is the Vibe break-test harness (issue #2 children). Without
+`--plan` it only lists the cases; with `--plan` it runs them against staging 20129 and
+spends Vibe quota.
 
 Alias config body (`test.resolve.alias`): `^open-sse/` → `<repo>/open-sse/`,
 `^@/` → `<repo>/src/`.
