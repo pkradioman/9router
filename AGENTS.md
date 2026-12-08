@@ -275,12 +275,27 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.139**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.139** (installed 2026-12-09, tagged `fork-v0.5.139`); data dir
+- Source version **0.5.141**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Windows production runs **0.5.141** (installed 2026-12-09, tagged `fork-v0.5.141`); data dir
   `%APPDATA%\9router`. Install verified: route cache cleared for the new build, healthy,
-  tray ready, and a real `vibe/deepseek-v4-1-flash-1017` session returned 200 with priced
-  `usageHistory` rows (`meta.saver.v=1`; warm turn prompt 15625 / cached 15616 → 0.0000472).
-  Staging also runs 0.5.139 on `127.0.0.1:20129` with `%APPDATA%\9router-staging`.
+  tray ready, and a real `vibe/deepseek-v4-1-flash-1017` request returned 200 with a priced
+  `usageHistory` row (`meta.saver.v=1`, cost 0.00006986, components sum to total).
+  Staging also runs 0.5.141 on `127.0.0.1:20129` with `%APPDATA%\9router-staging`.
+- Vibe ACP throughput + memory (0.5.141, replaces 0.5.140 which was never installed):
+  `openSession` no longer calls `session/set_config_option` when `session/new` already
+  reports the requested model, and the writes that remain are serialized (`_withModelLock`)
+  because the call rewrites the global user-toml and concurrent writers time out on its
+  lock. Cold wave-32: 80.2s → 48.5s, 33× 30s timeouts → 0; mixed 8-way two models 15.9s.
+  The client also stops `vibe-acp` after 30 min with no turn and no pending RPC
+  (`VIBE_ACP_IDLE_MS` overrides for tests) and respawns lazily: Windows keeps freed heap,
+  so an idle child held 440 MB after 72 sessions; idle stop returns it to 0 at the cost of
+  ~6.7s on the next request only (10.1s first request vs 12.8s cold; warm ~3s).
+- Vibe plan quota is reachable only through the CLI backend: `api.mistral.ai` chat returns
+  402 `billing_api_budget_exhausted` (code 2303) for both the key in `mistral-studio` and
+  the key the CLI stores in the OS keyring, while `/v1/models` is 200 and `vibe -p` works.
+  There is no TypeScript SDK (npm `@mistralai/vibe` and `mistralai-vibe-harness` are 404);
+  the official programmatic surfaces are ACP (what we use), `vibe -p`, and the experimental
+  `run-server`/`--agent-socket` (not supported on Windows).
 - Vibe cached-token accounting (0.5.139): the ACP prompt result's `cachedReadTokens` is now
   emitted as `cached_tokens` + `prompt_tokens_details.cached_tokens` in the executor's final
   usage chunk, so warm sessions price the cache-read portion at the `cached` rate instead of
