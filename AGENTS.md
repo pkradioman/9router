@@ -176,6 +176,13 @@ shows `route cache cleared for new build …` / `healthy` / `tray ready`, and on
 `~/.local/share/9router-linux-desktop/db/data.sqlite`, never printed). Keep the previous
 version dir for rollback.
 
+Never launch it over an ssh channel without the `</dev/null >/dev/null 2>&1` redirects: when
+that channel closes, the app's console writes hit a broken pipe, it wedges on repeated
+`uncaughtException Error: write EPIPE`, and 20128 accepts connections but never answers.
+Recovery is kill the AppImage main **and** its `next-server` child (`ss -ltnp | grep 20128`
+shows the pid; killing only the main leaves the server holding the port), then relaunch
+with stdio detached.
+
 ## Staging → production
 
 | | Production | Staging |
