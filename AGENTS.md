@@ -357,12 +357,11 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `usageHistory` rows `provider: cloudflare-ai` with cost components summing to total; badge
   rendered on the staging dashboard. The first request against a freshly seeded staging DB
   wrote no usage row (seen again on 0.5.129); the next requests do.
-- Ubuntu x64 AppImage **0.5.139** installed per-user on `ubuntu-dell` in
-  `~/.local/opt/9router-0.5.139/` with `~/.local/share/applications/9router-linux.desktop`
-  repointed (data `~/.local/share/9router-linux-desktop`); the 0.5.134 dir is kept for
-  rollback and the live instance on 20128 keeps running 0.5.134 until the next launch.
-  Headless verify of 0.5.139 passed (health, `/api/version`, `nexus/auto` chat 200 with a
-  priced `usageHistory` row). Tray interaction remains unverified.
+- Ubuntu x64 AppImage **0.5.139** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.139/`
+  with `~/.local/share/applications/9router-linux.desktop` repointed (data
+  `~/.local/share/9router-linux-desktop`); relaunched 2026-12-09 via `gtk-launch` in the
+  GNOME/Wayland session, health ok, tray ready, `/api/version` = 0.5.139 on 20128. 0.5.134
+  dir kept for rollback. Headless verify passed earlier (`nexus/auto` chat 200, priced row).
 - Saver measurement so far: 28 instrumented rows, all caveman ON, RTK hit on 27 of them
   (~402 KB prompt bytes removed).
 - Pending, not started: caveman OFF cohort needs a comparable window before the Token Saver
