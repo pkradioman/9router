@@ -302,7 +302,8 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `%APPDATA%\9router`. Install verified: route cache cleared for the new build, healthy,
   tray ready, and a real `vibe/deepseek-v4-1-flash-1017` request returned 200 with a priced
   `usageHistory` row (`meta.saver.v=1`, cost 0.00006986, components sum to total).
-  Staging also runs 0.5.141 on `127.0.0.1:20129` with `%APPDATA%\9router-staging`.
+  Staging was exercised on 0.5.141 (`127.0.0.1:20129`, `%APPDATA%\9router-staging`) and is
+  stopped now; 20129 is free.
 - Vibe ACP throughput + memory (0.5.141, replaces 0.5.140 which was never installed):
   `openSession` no longer calls `session/set_config_option` when `session/new` already
   reports the requested model, and the writes that remain are serialized (`_withModelLock`)
