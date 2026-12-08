@@ -109,3 +109,4 @@ desktop-app/
 desktop-dist/
 dist-electron/
 dist-electron-*/
+desktop-app*.tgz

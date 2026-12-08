@@ -34,6 +34,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { BaseExecutor } from "./base.js";
+import { CAVEMAN_PROMPTS } from "../rtk/cavemanPrompts.js";
+import { PONYTAIL_PROMPTS } from "../rtk/ponytailPrompt.js";
 
 const MCP_SERVER_NAME = "r9";
 const MCP_GROUP = `mcp_${MCP_SERVER_NAME}`;
@@ -164,6 +166,28 @@ export function buildSystemBlock(tools) {
 
 // ─── Conversation identity ───────────────────────────────────────────────────
 
+// The gateway appends its saver instructions to the system message
+// (`injectSystemPrompt`, SEP = "\n\n"). Those are dispatch-time decoration, not
+// part of the conversation: keep them out of the identity, or toggling caveman /
+// ponytail mid-conversation opens a second ACP session for the same chat.
+const SAVER_SEGMENTS = new Set([...Object.values(CAVEMAN_PROMPTS), ...Object.values(PONYTAIL_PROMPTS)]);
+
+function stripSaverSegments(text) {
+  if (!text || !text.includes("\n\n")) return text;
+  const parts = text.split("\n\n");
+  const kept = parts.filter((p) => !SAVER_SEGMENTS.has(p));
+  return kept.length === parts.length ? text : kept.join("\n\n");
+}
+
+/** Same transcript, with saver-injected system segments removed (same length). */
+function identityMessages(messages) {
+  return messages.map((m) =>
+    m?.role === "system" && typeof m.content === "string"
+      ? { ...m, content: stripSaverSegments(m.content) }
+      : m
+  );
+}
+
 function textOfMessage(m) {
   return typeof m?.content === "string" ? m.content : contentToText(m);
 }
@@ -177,7 +201,7 @@ function textOfMessage(m) {
 export function conversationKey(messages, variant = "") {
   const sys = messages.find((m) => m?.role === "system");
   const firstUser = messages.find((m) => m?.role === "user");
-  const basis = `${textOfMessage(sys)}\0${textOfMessage(firstUser)}${variant ? `\0${variant}` : ""}`;
+  const basis = `${stripSaverSegments(textOfMessage(sys))}\0${textOfMessage(firstUser)}${variant ? `\0${variant}` : ""}`;
   return crypto.createHash("sha1").update(basis).digest("hex");
 }
 
@@ -553,6 +577,15 @@ export class VibeCliExecutor extends BaseExecutor {
           .sort((a, b2) => (a[0] < b2[0] ? -1 : a[0] > b2[0] ? 1 : 0)),
       ))
       .digest("hex");
+    // ACP prompt text is the only knob; these OpenAI fields have no harness
+    // equivalent, so say so in the log instead of dropping them silently.
+    const ignoredParams = ["max_tokens", "max_completion_tokens", "stop", "n", "temperature", "top_p", "presence_penalty", "frequency_penalty", "seed"]
+      .filter((k) => b[k] !== undefined && b[k] !== null);
+    if (ignoredParams.length) log?.info?.("VIBE", `ignored params: ${ignoredParams.join(",")}`);
+    const jsonInstruction = b.response_format?.type === "json_object"
+      ? "[System]\nReturn only a single valid JSON object as the answer, with no surrounding prose."
+      : "";
+    const withJsonInstruction = (text) => (jsonInstruction ? `${text}\n\n${jsonInstruction}` : text);
     const cwd = resolveWorkspaceCwd();
     const acp = getAcpClient(log);
     const port = tools.length ? await ensureMcpServer(log) : 0;
@@ -570,6 +603,8 @@ export class VibeCliExecutor extends BaseExecutor {
         let usage = null;
         let sessionId = null;
         let toolEmitted = false;
+        const pendingCalls = [];
+        let callsTimer = null;
         let sessEntry = null;
         let keepSession = true;
         let activeToken = token;
@@ -598,6 +633,11 @@ export class VibeCliExecutor extends BaseExecutor {
         const finish = (error, finishReason = "stop") => {
           if (finished) return;
           finished = true;
+          if (callsTimer) {
+            clearTimeout(callsTimer);
+            callsTimer = null;
+          }
+          pendingCalls.length = 0;
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
           mcpState.turns.delete(activeToken);
           if (sessionId) {
@@ -630,26 +670,36 @@ export class VibeCliExecutor extends BaseExecutor {
           else signal.addEventListener("abort", onAbort);
         }
 
+        const flushCalls = () => {
+          if (finished || !pendingCalls.length) return;
+          const calls = pendingCalls.splice(0, pendingCalls.length);
+          if (!roleEmitted) {
+            emitChunk({ role: "assistant", content: null });
+            roleEmitted = true;
+          }
+          emitChunk({
+            tool_calls: calls.map((c, i) => ({
+              index: i,
+              id: c.id,
+              type: "function",
+              function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
+            })),
+          });
+          if (sessionId) acp.cancel(sessionId);
+          finish(null, "tool_calls");
+        };
+
         const turn = {
           tools,
+          // One run_typescript call can invoke several mcp_r9 tools; collect them
+          // for a short window so the client receives every call, not just the first.
           capture: ({ name, args }) => {
-            if (toolEmitted || finished) return;
+            if (finished) return;
             toolEmitted = true;
-            const callId = `call_${crypto.randomBytes(6).toString("hex")}`;
-            if (!roleEmitted) {
-              emitChunk({ role: "assistant", content: null });
-              roleEmitted = true;
-            }
-            emitChunk({
-              tool_calls: [{
-                index: 0,
-                id: callId,
-                type: "function",
-                function: { name, arguments: JSON.stringify(args ?? {}) },
-              }],
-            });
-            if (sessionId) acp.cancel(sessionId);
-            finish(null, "tool_calls");
+            pendingCalls.push({ id: `call_${crypto.randomBytes(6).toString("hex")}`, name, args });
+            if (callsTimer) clearTimeout(callsTimer);
+            callsTimer = setTimeout(flushCalls, 150);
+            callsTimer.unref?.();
           },
           onUpdate: (update) => {
             const type = update.sessionUpdate;
@@ -684,13 +734,14 @@ export class VibeCliExecutor extends BaseExecutor {
         const openFresh = async ({ remember = true } = {}) => {
           const systemBlock = buildSystemBlock(tools);
           promptText = systemBlock ? `${systemBlock}\n\n${buildPromptText(messages)}` : buildPromptText(messages);
+          promptText = withJsonInstruction(promptText);
           sessionId = await acp.openSession({
             cwd,
             mcpUrl: tools.length ? `http://127.0.0.1:${port}/mcp/${token}` : null,
             model,
             turn,
           });
-          sessEntry = { sessionId, messagesJson: JSON.stringify(messages), busy: false, mcpToken: token };
+          sessEntry = { sessionId, messagesJson: JSON.stringify(identityMessages(messages)), busy: false, mcpToken: token };
           keepSession = remember;
           if (remember) acp.remember(convKey, sessEntry);
         };
@@ -701,9 +752,10 @@ export class VibeCliExecutor extends BaseExecutor {
           await acp.ensure();
           if (finished) return;
           convKey = conversationKey(messages, `${model || ""}\0${toolsFingerprint}`);
+          const identityJson = JSON.stringify(identityMessages(messages));
           const existing = acp.sessions.get(convKey);
           let continuation = false;
-          if (existing && !existing.busy && isPrefixOf(existing.messagesJson, messages)) {
+          if (existing && !existing.busy && isPrefixOf(existing.messagesJson, identityMessages(messages))) {
             continuation = true;
             sessionId = existing.sessionId;
             sessEntry = existing;
@@ -711,7 +763,8 @@ export class VibeCliExecutor extends BaseExecutor {
             // route that token to this turn and treat these messages as seen.
             activeToken = existing.mcpToken || token;
             promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
-            existing.messagesJson = JSON.stringify(messages);
+            promptText = withJsonInstruction(promptText);
+            existing.messagesJson = identityJson;
           } else {
             // A shorter transcript (another client with the same opening) must not
             // evict a longer stored one: that session's tool token belongs to it.
@@ -728,6 +781,10 @@ export class VibeCliExecutor extends BaseExecutor {
             const result = await acp.prompt(sessionId, promptText, turn);
             usage = result?.usage || null;
             if (!finished) {
+              if (pendingCalls.length) {
+                flushCalls();
+                return;
+              }
               if (!roleEmitted && !toolEmitted) {
                 const text = typeof result?.content === "string" ? result.content : "";
                 if (text) emitDelta(text);

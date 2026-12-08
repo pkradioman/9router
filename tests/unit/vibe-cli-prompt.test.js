@@ -76,6 +76,20 @@ describe("vibe-cli prompt building", () => {
     expect(conversationKey(base, "model-a\0tools-2")).not.toBe(a);
   });
 
+  it("ignores gateway saver instructions appended to the system prompt", async () => {
+    const { CAVEMAN_PROMPTS } = await import("../../open-sse/rtk/cavemanPrompts.js");
+    const base = [
+      { role: "system", content: "sys" },
+      { role: "user", content: "first" },
+    ];
+    const withSaver = [
+      { role: "system", content: `sys\n\n${CAVEMAN_PROMPTS.full}` },
+      { role: "user", content: "first" },
+    ];
+    expect(conversationKey(withSaver)).toBe(conversationKey(base));
+    expect(conversationKey(withSaver, "m\0t")).toBe(conversationKey(base, "m\0t"));
+  });
+
   it("detects a strict transcript prefix", () => {
     const stored = JSON.stringify([{ role: "user", content: "a" }]);
     expect(isPrefixOf(stored, [{ role: "user", content: "a" }, { role: "user", content: "b" }])).toBe(true);

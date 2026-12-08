@@ -11,7 +11,7 @@ export default {
     website: "https://chat.mistral.ai",
     notice: {
       signupUrl: "https://chat.mistral.ai/code/extensions",
-      text: "Runs the local `vibe` CLI login through ACP (`uv tool install mistral-vibe`, then log in once). Billed against the Vibe plan, not API credit. Host tools are denied; only client tool calls pass through.",
+      text: "Runs the local `vibe` CLI login through ACP (`uv tool install mistral-vibe`, then log in once). Billed against the Vibe plan, not API credit. Client tool calls pass through; Vibe's own shell runs its allowlisted commands (ls, etc.) without asking, and everything else is denied by the ask-mode policy.",
     },
   },
   category: "free",
