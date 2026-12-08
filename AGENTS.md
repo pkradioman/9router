@@ -4,7 +4,7 @@ Fork workflow for `pkradioman/9router`. Read `CLAUDE.md` first for architecture 
 `open-sse/AGENTS.md` before touching the router engine. This file covers what is
 specific to this fork, how it is built, and how upstream is merged.
 
-Last updated: 2026-12-05
+Last updated: 2026-12-09
 
 ## Local copy
 
@@ -275,10 +275,24 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.134**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Source version **0.5.138**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
 - Windows production runs **0.5.134** (installed 2026-12-05, tagged `fork-v0.5.134`); data dir
-  `%APPDATA%\9router`. Staging runs 0.5.134 on `127.0.0.1:20129` with
-  `%APPDATA%\9router-staging`.
+  `%APPDATA%\9router`. Staging runs 0.5.138 on `127.0.0.1:20129` with
+  `%APPDATA%\9router-staging`; the 0.5.138 build passed the full Vibe stress sweep and is
+  **awaiting owner go-ahead for production install**.
+- Vibe provider hardening (epic #2, closed; children #3–#8 closed 2026-12-08/09): 30-case
+  stress suite in `tests/stress/vibe-stress.mjs` (`--plan` required, spends Vibe quota).
+  Final 0.5.138 sweep: 26 holds, t6 inconclusive by construction (capture only fires from a
+  real MCP `tools/call`), 3 accepted limitations: `max_tokens`/`n` are not expressible over
+  ACP (logged as `VIBE ignored params: …` every request), and Vibe ask mode auto-allows its
+  own allowlisted shell (`ls`; outside-cwd `cat`/`curl`/reads are denied). Contracts shipped:
+  multi-call relay with 150 ms flush; `stop` trimmed locally (stream-safe holdback);
+  `parallel_tool_calls:false` relays one call per turn; `response_format:json_object`;
+  session key ignores caveman/ponytail text appended to the system message (a saver toggle
+  mid-conversation no longer orphans the ACP session); l5 shows a warm session survives
+  31 min idle; l7 shows no orphan `vibe-acp` after a forced gateway kill. Dashboard-API
+  calls from scripts need `x-9r-cli-token` = `sha256(machine-id + "9r-cli-auth" + auth/cli-secret)[0..16]`
+  from the staging data dir.
 - Desktop diagnostics (0.5.134): `electron/main.js` logs the quit source
   (`tray`/`menu`/`session-end`/`os-or-unknown`), `render-process-gone`/`child-process-gone`,
   and an `alive port=…` heartbeat every 5 min. An external kill shows as a heartbeat gap
