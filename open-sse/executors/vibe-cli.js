@@ -540,6 +540,7 @@ export class VibeCliExecutor extends BaseExecutor {
         let sessionId = null;
         let toolEmitted = false;
         let sessEntry = null;
+        let activeToken = token;
 
         const emitChunk = (delta, finishReason = null, extraUsage = null) => {
           const chunk = {
@@ -566,7 +567,7 @@ export class VibeCliExecutor extends BaseExecutor {
           if (finished) return;
           finished = true;
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-          mcpState.turns.delete(token);
+          mcpState.turns.delete(activeToken);
           if (sessionId) acp.detachTurn(sessionId, turn);
           if (sessEntry) sessEntry.busy = false;
           if (error) {
@@ -654,11 +655,11 @@ export class VibeCliExecutor extends BaseExecutor {
             model,
             turn,
           });
-          sessEntry = { sessionId, messagesJson: JSON.stringify(messages), busy: false };
+          sessEntry = { sessionId, messagesJson: JSON.stringify(messages), busy: false, mcpToken: token };
           acp.remember(convKey, sessEntry);
         };
 
-        mcpState.turns.set(token, turn);
+        mcpState.turns.set(activeToken, turn);
 
         (async () => {
           await acp.ensure();
@@ -670,7 +671,11 @@ export class VibeCliExecutor extends BaseExecutor {
             continuation = true;
             sessionId = existing.sessionId;
             sessEntry = existing;
+            // The harness still holds the MCP URL of the session's first turn;
+            // route that token to this turn and treat these messages as seen.
+            activeToken = existing.mcpToken || token;
             promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
+            existing.messagesJson = JSON.stringify(messages);
           } else {
             if (existing) acp.forget(convKey);
             sessEntry = null;
