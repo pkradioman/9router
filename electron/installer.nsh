@@ -18,6 +18,16 @@
 ; exit code. The new tree overwrites the old one; leftovers are limited to
 ; files that no longer ship.
 
+; BUILD_UNINSTALLER: electron-builder produces the uninstaller by executing the
+; freshly built stub (C:\Users\...\Temp\9r-pack-*\), and .onInit runs this macro
+; there too. Without the guard, packaging killed the live tray app on this
+; machine three times (2026-12-05 x2, 2026-12-08) with no quit line in
+; desktop.log, no WER entry and no dump - the taskkill is silent. The stub that
+; writes the uninstaller must not touch the installed app.
+!ifdef BUILD_UNINSTALLER
+!macro preInit
+!macroend
+!else
 !macro preInit
   ; /T kills the Electron child processes (renderer, GPU, utility) too.
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM 9Router.exe'
@@ -28,6 +38,7 @@
   ; BUILD_ID changes, but do it here so an install always starts clean.
   RMDir /r "$INSTDIR\resources\app\runtime\desktop-dist\server\route-cache"
 !macroend
+!endif
 
 !macro customUnInstallCheck
   ; Deliberately empty: see the note above. handleUninstallResult() returns
