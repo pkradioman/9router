@@ -276,10 +276,11 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 ## Current state
 
 - Source version **0.5.138**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-- Windows production runs **0.5.134** (installed 2026-12-05, tagged `fork-v0.5.134`); data dir
-  `%APPDATA%\9router`. Staging runs 0.5.138 on `127.0.0.1:20129` with
-  `%APPDATA%\9router-staging`; the 0.5.138 build passed the full Vibe stress sweep and is
-  **awaiting owner go-ahead for production install**.
+- Windows production runs **0.5.138** (installed 2026-12-09, tagged `fork-v0.5.138`); data dir
+  `%APPDATA%\9router`. Install verified: route cache cleared for the new build, healthy,
+  tray ready, and a real `vibe/deepseek-v4-1-flash-1017` request returned 200 with a priced
+  `usageHistory` row (`input + output = total`, `meta.saver.v=1`). Staging also runs 0.5.138
+  on `127.0.0.1:20129` with `%APPDATA%\9router-staging`.
 - Vibe provider hardening (epic #2, closed; children #3–#8 closed 2026-12-08/09): 30-case
   stress suite in `tests/stress/vibe-stress.mjs` (`--plan` required, spends Vibe quota).
   Final 0.5.138 sweep: 26 holds, t6 inconclusive by construction (capture only fires from a
