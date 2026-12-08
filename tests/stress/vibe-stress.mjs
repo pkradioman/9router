@@ -826,7 +826,30 @@ async function g5() {
   ]);
 }
 
-const CASES = { s1, s2, s3, s4, s5, t1, t2, t3, t5, t6, t7, p1, p3, p4, p5, p6, l1, l2, l3, l6, f1, f2, f4, f5, g1, g2, g3, g4, g5 };
+// l5: conversation idle for 31 minutes, then continue
+async function l5() {
+  const t = tag();
+  const messages = [
+    { role: "system", content: `Idle probe ${t}. You are a terse test assistant.` },
+    { role: "user", content: "Remember the codeword HERON. Reply ok." },
+  ];
+  const r1 = await chat({ messages });
+  log("   idling 31 minutes…");
+  await new Promise((r) => setTimeout(r, 31 * 60 * 1000));
+  const mark = logSize();
+  messages.push({ role: "assistant", content: r1.content || "ok" });
+  messages.push({ role: "user", content: "What was the codeword? Answer with the single word." });
+  const r2 = await chat({ messages });
+  const fresh = (logSince(mark).match(/VIBE.*session [0-9a-f-]+ model=/g) || []).length;
+  const answered = r2.status === 200 && /heron/i.test(r2.content);
+  record("l5", "conversation idle 31 minutes", answered ? "holds" : "broken", [
+    `turn1 ${brief(r1)}`,
+    `turn2 ${brief(r2)}`,
+    `fresh ACP sessions after idle: ${fresh} (0 = warm session reused)`,
+  ]);
+}
+
+const CASES = { s1, s2, s3, s4, s5, t1, t2, t3, t5, t6, t7, p1, p3, p4, p5, p6, l1, l2, l3, l5, l6, f1, f2, f4, f5, g1, g2, g3, g4, g5 };
 const titles = {
   s1: "session-key collision (two clients, same opening)",
   s2: "tool-list change on continuation",
@@ -847,6 +870,7 @@ const titles = {
   l1: "10 concurrent identical requests",
   l2: "abort mid-stream then retry",
   l3: "kill vibe-acp child mid-stream",
+  l5: "conversation idle 31 minutes",
   l6: "40-turn conversation",
   f1: "allowlisted shell without approval",
   f2: "non-allowlisted shell (curl)",
