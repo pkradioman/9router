@@ -62,6 +62,18 @@ describe("vibe-cli prompt building", () => {
     ];
     const later = [...base, { role: "assistant", content: "hi" }, { role: "user", content: "next" }];
     expect(conversationKey(base)).toBe(conversationKey(later));
+    expect(conversationKey(base, "")).toBe(conversationKey(base));
+  });
+
+  it("splits the key when the model or tool fingerprint changes", () => {
+    const base = [
+      { role: "system", content: "sys" },
+      { role: "user", content: "first" },
+    ];
+    const a = conversationKey(base, "model-a\0tools-1");
+    expect(conversationKey(base, "model-a\0tools-1")).toBe(a);
+    expect(conversationKey(base, "model-b\0tools-1")).not.toBe(a);
+    expect(conversationKey(base, "model-a\0tools-2")).not.toBe(a);
   });
 
   it("detects a strict transcript prefix", () => {

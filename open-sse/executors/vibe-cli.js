@@ -168,11 +168,16 @@ function textOfMessage(m) {
   return typeof m?.content === "string" ? m.content : contentToText(m);
 }
 
-/** Stable for a whole client conversation: system prompt + first user message. */
-export function conversationKey(messages) {
+/**
+ * Stable for a whole client conversation: system prompt + first user message.
+ * `variant` carries the model and tool fingerprint: the harness bakes both into
+ * the session's first prompt, so a change must start a fresh session instead of
+ * silently continuing with the old model/tools.
+ */
+export function conversationKey(messages, variant = "") {
   const sys = messages.find((m) => m?.role === "system");
   const firstUser = messages.find((m) => m?.role === "user");
-  const basis = `${textOfMessage(sys)}\0${textOfMessage(firstUser)}`;
+  const basis = `${textOfMessage(sys)}\0${textOfMessage(firstUser)}${variant ? `\0${variant}` : ""}`;
   return crypto.createHash("sha1").update(basis).digest("hex");
 }
 
@@ -434,9 +439,15 @@ class VibeAcpClient {
         await this._rpc("session/set_config_option", { sessionId, configId: "model", value: model });
       } catch (err) {
         this.log?.info?.("VIBE", `set model ${model} failed: ${err.message}`);
+        // A silent fallback answers with a different model under the requested
+        // name; the client asked for this one, so fail instead of guessing.
+        if (/unknown model/i.test(err.message || "")) {
+          throw new Error(`unknown model ${model} (${err.message})`);
+        }
       }
     }
     this.turnBySession.set(sessionId, turn);
+    this.log?.info?.("VIBE", `session ${sessionId} model=${model || "default"}`);
     return sessionId;
   }
 
@@ -476,6 +487,18 @@ class VibeAcpClient {
     if (this.sessions.size > MAX_SESSIONS) {
       const oldest = this.sessions.keys().next().value;
       if (oldest !== undefined && oldest !== convKey) this.forget(oldest);
+    }
+  }
+
+  /** Drop a session that was never remembered (shorter transcript came in). */
+  dropSession(sessionId) {
+    for (const [key, sess] of this.sessions) {
+      if (sess.sessionId === sessionId) this.sessions.delete(key);
+    }
+    try {
+      this._rpc("session/delete", { sessionId }, 5_000).catch(() => {});
+    } catch {
+      /* ignore */
     }
   }
 }
@@ -522,6 +545,14 @@ export class VibeCliExecutor extends BaseExecutor {
     const tools = (Array.isArray(b.tools) ? b.tools : [])
       .filter((t) => toolName(t))
       .map((t) => ({ name: toolName(t), description: t.function?.description || t.description || "", inputSchema: toolSchema(t) }));
+    const toolsFingerprint = crypto
+      .createHash("sha1")
+      .update(JSON.stringify(
+        tools
+          .map((t) => [t.name, t.description, t.inputSchema])
+          .sort((a, b2) => (a[0] < b2[0] ? -1 : a[0] > b2[0] ? 1 : 0)),
+      ))
+      .digest("hex");
     const cwd = resolveWorkspaceCwd();
     const acp = getAcpClient(log);
     const port = tools.length ? await ensureMcpServer(log) : 0;
@@ -540,6 +571,7 @@ export class VibeCliExecutor extends BaseExecutor {
         let sessionId = null;
         let toolEmitted = false;
         let sessEntry = null;
+        let keepSession = true;
         let activeToken = token;
 
         const emitChunk = (delta, finishReason = null, extraUsage = null) => {
@@ -568,7 +600,10 @@ export class VibeCliExecutor extends BaseExecutor {
           finished = true;
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
           mcpState.turns.delete(activeToken);
-          if (sessionId) acp.detachTurn(sessionId, turn);
+          if (sessionId) {
+            acp.detachTurn(sessionId, turn);
+            if (!keepSession) acp.dropSession(sessionId);
+          }
           if (sessEntry) sessEntry.busy = false;
           if (error) {
             emit(`data: ${JSON.stringify({ error: { message: error, type: "vibe_cli_error" } })}\n\n`);
@@ -646,7 +681,7 @@ export class VibeCliExecutor extends BaseExecutor {
         let promptText = "";
         let convKey = null;
 
-        const openFresh = async () => {
+        const openFresh = async ({ remember = true } = {}) => {
           const systemBlock = buildSystemBlock(tools);
           promptText = systemBlock ? `${systemBlock}\n\n${buildPromptText(messages)}` : buildPromptText(messages);
           sessionId = await acp.openSession({
@@ -656,7 +691,8 @@ export class VibeCliExecutor extends BaseExecutor {
             turn,
           });
           sessEntry = { sessionId, messagesJson: JSON.stringify(messages), busy: false, mcpToken: token };
-          acp.remember(convKey, sessEntry);
+          keepSession = remember;
+          if (remember) acp.remember(convKey, sessEntry);
         };
 
         mcpState.turns.set(activeToken, turn);
@@ -664,7 +700,7 @@ export class VibeCliExecutor extends BaseExecutor {
         (async () => {
           await acp.ensure();
           if (finished) return;
-          convKey = conversationKey(messages);
+          convKey = conversationKey(messages, `${model || ""}\0${toolsFingerprint}`);
           const existing = acp.sessions.get(convKey);
           let continuation = false;
           if (existing && !existing.busy && isPrefixOf(existing.messagesJson, messages)) {
@@ -677,9 +713,13 @@ export class VibeCliExecutor extends BaseExecutor {
             promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
             existing.messagesJson = JSON.stringify(messages);
           } else {
-            if (existing) acp.forget(convKey);
+            // A shorter transcript (another client with the same opening) must not
+            // evict a longer stored one: that session's tool token belongs to it.
+            const storedLen = existing ? (JSON.parse(existing.messagesJson)?.length ?? 0) : 0;
+            const replace = !existing || messages.length >= storedLen;
+            if (replace && existing) acp.forget(convKey);
             sessEntry = null;
-            await openFresh();
+            await openFresh({ remember: replace });
           }
           sessEntry.busy = true;
 
