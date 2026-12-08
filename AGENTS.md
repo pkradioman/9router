@@ -462,6 +462,13 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   real `deploy-ai/deepseek-ai/deepseek-v4.1-flash-1017` request 200 in 2.3s with a priced
   row (components sum to total, saver v=1). That box's `mistral-vibe` / `mistral-studio`
   connections return upstream 401 `Invalid API Key` — a data problem there, not the build.
+  Vibe CLI (3.2.1) is installed there via `uv tool install mistral-vibe --python 3.12`
+  (default Python lacks a tree-sitter wheel and fails on MSVC); it lands in
+  `%APPDATA%\uv\tools\mistral-vibe\Scripts`, which the executor resolves directly, but it
+  has no valid key yet. `vibe` reads `MISTRAL_API_KEY` from the env when present and the
+  Windows Credential Manager otherwise; the keyring is unreadable from an ssh (session 0)
+  process, so authenticate in the user's session with `vibe --setup` (keyring) or set a
+  user-level `MISTRAL_API_KEY` and restart the app.
 - Ubuntu x64 AppImage **0.5.141** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.141/`
   with `~/.local/share/applications/9router-linux.desktop` repointed (data
   `~/.local/share/9router-linux-desktop`); relaunched 2026-12-09 via `gtk-launch` in the
