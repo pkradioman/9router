@@ -452,6 +452,16 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `usageHistory` rows `provider: cloudflare-ai` with cost components summing to total; badge
   rendered on the staging dashboard. The first request against a freshly seeded staging DB
   wrote no usage row (seen again on 0.5.129); the next requests do.
+- Windows box **Mercury2** (`192.168.1.210`, Win 11, console session) runs **0.5.141**
+  (installed 2026-12-09 from the same setup exe, registry version 0.5.141). Remote install:
+  scp `9Router-<ver>-setup.exe` to the profile temp, `Start-Process -ArgumentList '/S' -Wait`,
+  then start the app in the user's **console** session — ssh runs in session 0, so a plain
+  `Start-Process 9Router.exe` would be invisible; a one-shot
+  `schtasks /Create ... /IT` + `schtasks /Run` + delete launches it in session 1. Verified:
+  route cache cleared for the new build, healthy, tray ready, `/api/version` 0.5.141, and a
+  real `deploy-ai/deepseek-ai/deepseek-v4.1-flash-1017` request 200 in 2.3s with a priced
+  row (components sum to total, saver v=1). That box's `mistral-vibe` / `mistral-studio`
+  connections return upstream 401 `Invalid API Key` — a data problem there, not the build.
 - Ubuntu x64 AppImage **0.5.141** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.141/`
   with `~/.local/share/applications/9router-linux.desktop` repointed (data
   `~/.local/share/9router-linux-desktop`); relaunched 2026-12-09 via `gtk-launch` in the
