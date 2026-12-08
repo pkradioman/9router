@@ -5,8 +5,9 @@
  * Why ACP and not `vibe -p`: a fresh headless process costs ~9.5 s of startup
  * before the first upstream call (measured, fake-upstream). One long-lived
  * `vibe-acp` costs ~6.5 s once, and a warm session answers in ~0.15 s of local
- * overhead. So the process is spawned lazily, kept for the life of 9router,
- * and conversations reuse their ACP session (only new messages are sent).
+ * overhead. So the process is spawned lazily, kept while it has traffic, and
+ * conversations reuse their ACP session (only new messages are sent). When
+ * idle it is stopped to release memory and respawned on the next request.
  *
  * Tool model (Vibe 3.2.1): the harness exposes a fixed built-in tool set;
  * client tools are reachable only through `run_typescript`, which executes
@@ -42,6 +43,11 @@ const MCP_GROUP = `mcp_${MCP_SERVER_NAME}`;
 const INIT_TIMEOUT_MS = 60_000;
 const TURN_TIMEOUT_MS = 600_000;
 const MAX_SESSIONS = 32;
+// Windows does not return freed heap to the OS, so an idle child keeps its
+// high-water RSS (~150 MB base + ~7 MB/session). Stop it after this much
+// silence (no turn, no pending RPC) and respawn lazily on the next request.
+const ACP_IDLE_STOP_MS = Number(process.env.VIBE_ACP_IDLE_MS) || 30 * 60_000;
+const IDLE_SWEEP_INTERVAL_MS = 60_000;
 
 // ─── Binary discovery ────────────────────────────────────────────────────────
 
@@ -313,6 +319,10 @@ export class VibeAcpClient {
     this.sessions = new Map();
     this.turnBySession = new Map();
     this.modelWriteChain = Promise.resolve();
+    this.idleStopMs = ACP_IDLE_STOP_MS;
+    this.idleSweepMs = IDLE_SWEEP_INTERVAL_MS;
+    this.idleTimer = null;
+    this.lastActivity = 0;
     this.onExit = null;
   }
 
@@ -334,6 +344,8 @@ export class VibeAcpClient {
       windowsHide: true,
     });
     this.child = child;
+    this.lastActivity = Date.now();
+    this._startIdleTimer();
 
     let buffer = "";
     child.stdout.on("data", (chunk) => {
@@ -356,14 +368,18 @@ export class VibeAcpClient {
       this.log?.debug?.("VIBE", `stderr: ${chunk.toString("utf8").slice(0, 200)}`);
     });
     child.on("error", (err) => {
+      if (this.child !== child) return;
       this.log?.info?.("VIBE", `spawn error: ${err.message}`);
       this._failAll(err);
     });
     child.on("exit", (code) => {
+      // An idle-stopped child may exit after a successor has been spawned.
+      if (this.child !== child) return;
       this.log?.info?.("VIBE", `vibe-acp exited code=${code}`);
       this.child = null;
       this.ready = null;
       this.sessions.clear();
+      this._clearIdleTimer();
       this._failAll(new Error(`vibe-acp exited (${code})`));
       this.onExit?.();
     });
@@ -373,6 +389,43 @@ export class VibeAcpClient {
       clientInfo: { name: "9router", version: "1.0" },
     }, INIT_TIMEOUT_MS);
     return this;
+  }
+
+  _startIdleTimer() {
+    if (this.idleTimer) return;
+    this.idleTimer = setInterval(() => this._sweepIdle(), this.idleSweepMs);
+    this.idleTimer.unref?.();
+  }
+
+  _clearIdleTimer() {
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  _sweepIdle(now = Date.now()) {
+    if (!this.child) return false;
+    if (this.pending.size > 0 || this.turnBySession.size > 0) return false;
+    if (now - this.lastActivity < this.idleStopMs) return false;
+    this.log?.info?.("VIBE", `idle ${Math.round((now - this.lastActivity) / 1000)}s: stopping vibe-acp to release memory`);
+    this._stopChild();
+    return true;
+  }
+
+  _stopChild() {
+    const child = this.child;
+    if (!child) return;
+    this.child = null;
+    this.ready = null;
+    this.sessions.clear();
+    this.turnBySession.clear();
+    this._clearIdleTimer();
+    try {
+      child.kill();
+    } catch {
+      /* ignore */
+    }
   }
 
   _failAll(err) {
@@ -421,6 +474,7 @@ export class VibeAcpClient {
 
   _rpc(method, params, timeoutMs = 30_000) {
     if (!this.child) return Promise.reject(new Error("vibe-acp is not running"));
+    this.lastActivity = Date.now();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
