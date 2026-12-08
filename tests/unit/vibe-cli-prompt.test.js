@@ -1,0 +1,73 @@
+import { describe, it, expect } from "vitest";
+import {
+  buildSystemBlock,
+  buildPromptText,
+  buildDeltaPromptText,
+  conversationKey,
+  isPrefixOf,
+} from "../../open-sse/executors/vibe-cli.js";
+
+const echoTool = {
+  type: "function",
+  function: {
+    name: "probe_echo",
+    description: "Echo text back",
+    parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+  },
+};
+
+describe("vibe-cli prompt building", () => {
+  it("describes the connector and every client tool", () => {
+    const block = buildSystemBlock([echoTool]);
+    expect(block).toContain("mcp_r9");
+    expect(block).toContain("run_typescript");
+    expect(block).toContain("tools.mcp_r9.<toolName>");
+    expect(block).toContain("probe_echo");
+    expect(block).toContain('"required":["text"]');
+  });
+
+  it("emits nothing without tools", () => {
+    expect(buildSystemBlock([])).toBe("");
+  });
+
+  it("flattens OpenAI tool calls and results", () => {
+    const text = buildPromptText([
+      { role: "system", content: "be nice" },
+      { role: "user", content: "hi" },
+      {
+        role: "assistant",
+        content: "calling",
+        tool_calls: [{ id: "c1", function: { name: "probe_echo", arguments: '{"text":"x"}' } }],
+      },
+      { role: "tool", tool_call_id: "c1", content: "done" },
+    ]);
+    expect(text).toContain("[System]\nbe nice");
+    expect(text).toContain("[Tool call probe_echo id=c1]");
+    expect(text).toContain('[Tool result id=c1]\ndone');
+  });
+
+  it("skips assistant turns in a continuation delta", () => {
+    const delta = buildDeltaPromptText([
+      { role: "assistant", content: "already said", tool_calls: [{ id: "c1", function: { name: "t", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "c1", content: "result" },
+    ]);
+    expect(delta).not.toContain("already said");
+    expect(delta).toContain("[Tool result id=c1]\nresult");
+  });
+
+  it("keeps one conversation key across turns", () => {
+    const base = [
+      { role: "system", content: "sys" },
+      { role: "user", content: "first" },
+    ];
+    const later = [...base, { role: "assistant", content: "hi" }, { role: "user", content: "next" }];
+    expect(conversationKey(base)).toBe(conversationKey(later));
+  });
+
+  it("detects a strict transcript prefix", () => {
+    const stored = JSON.stringify([{ role: "user", content: "a" }]);
+    expect(isPrefixOf(stored, [{ role: "user", content: "a" }, { role: "user", content: "b" }])).toBe(true);
+    expect(isPrefixOf(stored, [{ role: "user", content: "different" }])).toBe(false);
+    expect(isPrefixOf(stored, [])).toBe(false);
+  });
+});

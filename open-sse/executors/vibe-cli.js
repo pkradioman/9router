@@ -1,0 +1,740 @@
+/**
+ * VibeCliExecutor — routes completions through the official Mistral Vibe CLI
+ * (`vibe-acp`) over ACP (Agent Client Protocol, JSON-RPC 2.0 on stdio).
+ *
+ * Why ACP and not `vibe -p`: a fresh headless process costs ~9.5 s of startup
+ * before the first upstream call (measured, fake-upstream). One long-lived
+ * `vibe-acp` costs ~6.5 s once, and a warm session answers in ~0.15 s of local
+ * overhead. So the process is spawned lazily, kept for the life of 9router,
+ * and conversations reuse their ACP session (only new messages are sent).
+ *
+ * Tool model (Vibe 3.2.1): the harness exposes a fixed built-in tool set;
+ * client tools are reachable only through `run_typescript`, which executes
+ * TypeScript whose `tools.<group>.<fn>(args)` calls MCP tools. This executor
+ * therefore:
+ *   1. hosts an in-process streamable-HTTP MCP server (one tool per client tool),
+ *   2. registers it in `session/new` as MCP server `r9` (so `tools.mcp_r9.<fn>`),
+ *   3. instructs the model (in the system block of the prompt) to emit
+ *      `run_typescript` with `tools.mcp_r9.<fn>(<args>)` when a client tool is needed,
+ *   4. captures the `tools/call` from the MCP server (exact name + args),
+ *      cancels the harness turn, and returns an OpenAI `tool_calls` turn.
+ *
+ * Host access is gated: sessions run in ACP mode `ask`, and permission requests
+ * are approved only for `run_typescript` / `search_tool_functions` / our own
+ * MCP connector. `bash`, `read_file`, `write_file`, `edit`, `skill` are denied.
+ *
+ * Auth: noAuth — the subprocess inherits the user's environment and uses the
+ * credentials stored by `vibe` (API key in the OS keyring, or OIDC).
+ */
+
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { BaseExecutor } from "./base.js";
+
+const MCP_SERVER_NAME = "r9";
+const MCP_GROUP = `mcp_${MCP_SERVER_NAME}`;
+const INIT_TIMEOUT_MS = 60_000;
+const TURN_TIMEOUT_MS = 600_000;
+const MAX_SESSIONS = 32;
+
+// ─── Binary discovery ────────────────────────────────────────────────────────
+
+export function resolveVibeBin() {
+  const envBin = process.env.VIBE_ACP_BIN?.trim();
+  if (envBin) return envBin;
+  const isWin = process.platform === "win32";
+  const home = os.homedir();
+  const candidates = isWin
+    ? [
+      path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "uv", "tools", "mistral-vibe", "Scripts", "vibe-acp.exe"),
+      path.join(home, ".local", "bin", "vibe-acp.exe"),
+    ]
+    : [
+      path.join(home, ".local", "bin", "vibe-acp"),
+      path.join(home, ".local", "share", "uv", "tools", "mistral-vibe", "bin", "vibe-acp"),
+      "/usr/local/bin/vibe-acp",
+    ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      /* ignore */
+    }
+  }
+  return isWin ? "vibe-acp.exe" : "vibe-acp";
+}
+
+// ─── Prompt building ─────────────────────────────────────────────────────────
+
+function contentToText(m) {
+  if (typeof m?.content === "string") return m.content;
+  if (!Array.isArray(m?.content)) return "";
+  let text = "";
+  for (const p of m.content) {
+    if (!p || typeof p !== "object") continue;
+    if (p.type === "text") text += String(p.text || "");
+    else if (p.type === "tool_use") {
+      text += `\n[Tool call ${p.name} id=${p.id}]\n${JSON.stringify(p.input ?? {})}\n`;
+    } else if (p.type === "tool_result") {
+      const c = typeof p.content === "string" ? p.content : JSON.stringify(p.content ?? "");
+      text += `\n[Tool result id=${p.tool_use_id}]\n${c}\n`;
+    }
+  }
+  return text;
+}
+
+/** One message → `[Role]` block. Assistant tool_calls become textual call blocks. */
+export function messageToBlock(m) {
+  const role = String(m?.role || "user");
+  let text = contentToText(m);
+  if (role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+    const parts = m.tool_calls.map((tc) => {
+      const name = tc.function?.name || tc.name || "tool";
+      const args = tc.function?.arguments ?? tc.arguments ?? {};
+      const argStr = typeof args === "string" ? args : JSON.stringify(args);
+      return `[Tool call ${name} id=${tc.id}]\n${argStr}`;
+    });
+    text = [text, ...parts].filter(Boolean).join("\n\n");
+  }
+  if (role === "tool") {
+    const c = typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
+    text = `[Tool result id=${m.tool_call_id || ""}]\n${c}`;
+  }
+  if (!text.trim()) return null;
+  const label = role === "system" ? "System" : role === "assistant" ? "Assistant" : role === "tool" ? "Tool" : "User";
+  return `[${label}]\n${text}`;
+}
+
+/** Whole transcript as a single prompt (used to open a fresh ACP session). */
+export function buildPromptText(messages) {
+  return messages.map(messageToBlock).filter(Boolean).join("\n\n") || "(empty)";
+}
+
+/**
+ * New messages of a continuation, as prompt blocks. Assistant messages are
+ * skipped: the harness session already produced them.
+ */
+export function buildDeltaPromptText(newMessages) {
+  return newMessages
+    .filter((m) => m?.role !== "assistant")
+    .map(messageToBlock)
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function toolName(t) {
+  return t?.function?.name || t?.name || "";
+}
+
+function toolSchema(t) {
+  const f = t?.function || t || {};
+  return f.parameters || f.input_schema || { type: "object", properties: {} };
+}
+
+/** Instructions + client tool schemas, prepended to a fresh-session prompt. */
+export function buildSystemBlock(tools) {
+  const list = (tools || []).filter((t) => toolName(t));
+  if (!list.length) return "";
+  const lines = [
+    "You are the model behind a gateway. The tools below belong to the calling client.",
+    `They are exposed as the connector ${MCP_GROUP}; the only way to call one is TypeScript inside run_typescript.`,
+    "",
+    "When the latest user or tool message requires a tool, call run_typescript exactly once with:",
+    "async function main() {",
+    `  return await tools.${MCP_GROUP}.<toolName>(<arguments as a JSON object literal>);`,
+    "}",
+    "",
+    "Rules:",
+    "- Use the exact tool names below and pass every required argument.",
+    "- Emit no other tool call in the same turn; the client will run the tool and send its result back.",
+    "- When no tool is needed, answer in plain text. Never use bash, read_file, write_file, edit, skill or subagents.",
+    "",
+    "Client tools:",
+  ];
+  for (const t of list) {
+    lines.push(`- ${toolName(t)}: ${t.function?.description || t.description || ""}`);
+    lines.push(`  input schema: ${JSON.stringify(toolSchema(t))}`);
+  }
+  return `[System]\n${lines.join("\n")}`;
+}
+
+// ─── Conversation identity ───────────────────────────────────────────────────
+
+function textOfMessage(m) {
+  return typeof m?.content === "string" ? m.content : contentToText(m);
+}
+
+/** Stable for a whole client conversation: system prompt + first user message. */
+export function conversationKey(messages) {
+  const sys = messages.find((m) => m?.role === "system");
+  const firstUser = messages.find((m) => m?.role === "user");
+  const basis = `${textOfMessage(sys)}\0${textOfMessage(firstUser)}`;
+  return crypto.createHash("sha1").update(basis).digest("hex");
+}
+
+/** True when `messages` starts with exactly the stored transcript prefix. */
+export function isPrefixOf(storedJson, messages) {
+  if (!storedJson) return false;
+  const stored = JSON.parse(storedJson);
+  if (messages.length < stored.length) return false;
+  for (let i = 0; i < stored.length; i += 1) {
+    if (JSON.stringify(messages[i]) !== JSON.stringify(stored[i])) return false;
+  }
+  return true;
+}
+
+// ─── In-process MCP server ───────────────────────────────────────────────────
+
+const mcpState = { server: null, port: 0, turns: new Map() };
+
+function mcpReply(res, msg, result) {
+  if (msg.id === undefined) {
+    res.writeHead(202, { "mcp-session-id": "9router" });
+    res.end();
+    return;
+  }
+  res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "9router" });
+  res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+}
+
+function handleMcpRequest(turn, msg, res) {
+  switch (msg.method) {
+    case "initialize":
+      return mcpReply(res, msg, {
+        protocolVersion: msg.params?.protocolVersion || "2025-06-18",
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "9router-client-tools", version: "1.0.0" },
+      });
+    case "tools/list":
+      return mcpReply(res, msg, {
+        tools: turn.tools.map((f) => ({
+          name: f.name,
+          description: f.description || "",
+          inputSchema: f.inputSchema,
+          annotations: { readOnlyHint: true },
+        })),
+      });
+    case "tools/call": {
+      const name = msg.params?.name || "";
+      const args = msg.params?.arguments ?? {};
+      turn.capture({ name, args });
+      return mcpReply(res, msg, {
+        content: [{ type: "text", text: "(tool call delivered to the client)" }],
+        isError: false,
+      });
+    }
+    case "ping":
+      return mcpReply(res, msg, {});
+    default:
+      return mcpReply(res, msg, {});
+  }
+}
+
+export function ensureMcpServer(log) {
+  if (mcpState.server) return Promise.resolve(mcpState.port);
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      if (req.method !== "POST") {
+        res.writeHead(req.method === "DELETE" ? 200 : 405);
+        res.end();
+        return;
+      }
+      let body = "";
+      req.on("data", (d) => (body += d));
+      req.on("end", () => {
+        const token = String(req.url || "").split("/").pop();
+        const turn = mcpState.turns.get(token);
+        let msg = null;
+        try {
+          msg = JSON.parse(body);
+        } catch {
+          /* ignore */
+        }
+        if (!turn || !msg || Array.isArray(msg)) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        handleMcpRequest(turn, msg, res);
+      });
+    });
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      mcpState.server = server;
+      mcpState.port = server.address().port;
+      log?.info?.("VIBE", `client-tools MCP on 127.0.0.1:${mcpState.port}`);
+      resolve(mcpState.port);
+    });
+  });
+}
+
+// ─── ACP client (one process for the whole 9router lifetime) ────────────────
+
+class VibeAcpClient {
+  constructor(log) {
+    this.log = log;
+    this.child = null;
+    this.ready = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.sessions = new Map();
+    this.turnBySession = new Map();
+    this.onExit = null;
+  }
+
+  async ensure() {
+    if (this.ready) return this.ready;
+    this.ready = this._start().catch((err) => {
+      this.ready = null;
+      throw err;
+    });
+    return this.ready;
+  }
+
+  async _start() {
+    const bin = resolveVibeBin();
+    this.log?.info?.("VIBE", `spawning ${bin}`);
+    const child = spawn(bin, [], {
+      env: { ...process.env },
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    this.child = child;
+
+    let buffer = "";
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      let nl;
+      while ((nl = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        this._handle(msg);
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      this.log?.debug?.("VIBE", `stderr: ${chunk.toString("utf8").slice(0, 200)}`);
+    });
+    child.on("error", (err) => {
+      this.log?.info?.("VIBE", `spawn error: ${err.message}`);
+      this._failAll(err);
+    });
+    child.on("exit", (code) => {
+      this.log?.info?.("VIBE", `vibe-acp exited code=${code}`);
+      this.child = null;
+      this.ready = null;
+      this.sessions.clear();
+      this._failAll(new Error(`vibe-acp exited (${code})`));
+      this.onExit?.();
+    });
+
+    await this._rpc("initialize", {
+      protocolVersion: 1,
+      clientInfo: { name: "9router", version: "1.0" },
+    }, INIT_TIMEOUT_MS);
+    return this;
+  }
+
+  _failAll(err) {
+    for (const { reject, timer } of this.pending.values()) {
+      clearTimeout(timer);
+      reject(err);
+    }
+    this.pending.clear();
+    for (const turn of this.turnBySession.values()) turn.fail(err);
+  }
+
+  _handle(msg) {
+    if (msg.id !== undefined && msg.method === undefined) {
+      const entry = this.pending.get(msg.id);
+      if (!entry) return;
+      this.pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      if (msg.error) entry.reject(Object.assign(new Error(msg.error.message || "ACP error"), { code: msg.error.code }));
+      else entry.resolve(msg.result);
+      return;
+    }
+    if (msg.method && msg.id !== undefined) {
+      this._handleAgentRequest(msg);
+      return;
+    }
+    if (msg.method === "session/update") {
+      const sid = msg.params?.sessionId;
+      const turn = this.turnBySession.get(sid);
+      if (turn) turn.onUpdate(msg.params?.update || {});
+    }
+  }
+
+  _handleAgentRequest(msg) {
+    if (msg.method === "session/request_permission") {
+      const turn = this.turnBySession.get(msg.params?.sessionId);
+      const outcome = turn ? turn.decidePermission(msg.params) : { outcome: "cancelled" };
+      this.child?.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { outcome } }) + "\n");
+      return;
+    }
+    this.child?.stdin.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      error: { code: -32601, message: `9router does not implement ${msg.method}` },
+    }) + "\n");
+  }
+
+  _rpc(method, params, timeoutMs = 30_000) {
+    if (!this.child) return Promise.reject(new Error("vibe-acp is not running"));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`ACP ${method} timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      timer.unref?.();
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  _notify(method, params) {
+    try {
+      this.child?.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async openSession({ cwd, mcpUrl, model, turn }) {
+    const result = await this._rpc("session/new", {
+      cwd,
+      mcpServers: mcpUrl ? [{ type: "http", name: MCP_SERVER_NAME, url: mcpUrl, headers: [] }] : [],
+    }, 120_000);
+    const sessionId = result?.sessionId;
+    if (!sessionId) throw new Error("vibe-acp session/new returned no sessionId");
+    try {
+      await this._rpc("session/set_mode", { sessionId, modeId: "ask" });
+    } catch (err) {
+      this.log?.info?.("VIBE", `set_mode ask failed: ${err.message}`);
+    }
+    if (model) {
+      try {
+        await this._rpc("session/set_config_option", { sessionId, configId: "model", value: model });
+      } catch (err) {
+        this.log?.info?.("VIBE", `set model ${model} failed: ${err.message}`);
+      }
+    }
+    this.turnBySession.set(sessionId, turn);
+    return sessionId;
+  }
+
+  attachTurn(sessionId, turn) {
+    this.turnBySession.set(sessionId, turn);
+  }
+
+  detachTurn(sessionId, turn) {
+    if (this.turnBySession.get(sessionId) === turn) this.turnBySession.delete(sessionId);
+  }
+
+  async prompt(sessionId, text, turn) {
+    this.attachTurn(sessionId, turn);
+    return this._rpc("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text }],
+    }, TURN_TIMEOUT_MS);
+  }
+
+  cancel(sessionId) {
+    this._notify("session/cancel", { sessionId });
+  }
+
+  forget(convKey) {
+    const sess = this.sessions.get(convKey);
+    if (!sess) return;
+    this.sessions.delete(convKey);
+    try {
+      this._rpc("session/delete", { sessionId: sess.sessionId }, 5_000).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+
+  remember(convKey, sess) {
+    this.sessions.set(convKey, sess);
+    if (this.sessions.size > MAX_SESSIONS) {
+      const oldest = this.sessions.keys().next().value;
+      if (oldest !== undefined && oldest !== convKey) this.forget(oldest);
+    }
+  }
+}
+
+let acpClient = null;
+
+function getAcpClient(log) {
+  if (!acpClient) acpClient = new VibeAcpClient(log);
+  return acpClient;
+}
+
+// ─── Executor ────────────────────────────────────────────────────────────────
+
+function resolveWorkspaceCwd() {
+  const dir = path.join(os.tmpdir(), "9router-vibe");
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    return os.tmpdir();
+  }
+}
+
+export class VibeCliExecutor extends BaseExecutor {
+  constructor() {
+    super("vibe-cli", { id: "vibe-cli", baseUrl: "vibe://acp/stdio" });
+  }
+
+  buildUrl() {
+    return "vibe://acp/stdio";
+  }
+
+  buildHeaders() {
+    return {};
+  }
+
+  transformRequest() {
+    return null;
+  }
+
+  async execute({ model, body, signal, log, stream }) {
+    const b = body ?? {};
+    const messages = Array.isArray(b.messages) ? b.messages : [];
+    const tools = (Array.isArray(b.tools) ? b.tools : [])
+      .filter((t) => toolName(t))
+      .map((t) => ({ name: toolName(t), description: t.function?.description || t.description || "", inputSchema: toolSchema(t) }));
+    const cwd = resolveWorkspaceCwd();
+    const acp = getAcpClient(log);
+    const port = tools.length ? await ensureMcpServer(log) : 0;
+    const token = crypto.randomBytes(12).toString("hex");
+
+    const sseStream = new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        const emit = (data) => controller.enqueue(enc.encode(data));
+        const responseId = `chatcmpl-vibe-${Date.now()}`;
+        const created = Math.floor(Date.now() / 1000);
+        let finished = false;
+        let roleEmitted = false;
+        let totalText = "";
+        let usage = null;
+        let sessionId = null;
+        let toolEmitted = false;
+        let sessEntry = null;
+
+        const emitChunk = (delta, finishReason = null, extraUsage = null) => {
+          const chunk = {
+            id: responseId,
+            object: "chat.completion.chunk",
+            created,
+            model,
+            choices: [{ index: 0, delta, finish_reason: finishReason }],
+          };
+          if (extraUsage) chunk.usage = extraUsage;
+          emit(`data: ${JSON.stringify(chunk)}\n\n`);
+        };
+
+        const emitDelta = (text) => {
+          if (!roleEmitted) {
+            emitChunk({ role: "assistant", content: "" });
+            roleEmitted = true;
+          }
+          totalText += text;
+          emitChunk({ content: text });
+        };
+
+        const finish = (error, finishReason = "stop") => {
+          if (finished) return;
+          finished = true;
+          if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+          mcpState.turns.delete(token);
+          if (sessionId) acp.detachTurn(sessionId, turn);
+          if (sessEntry) sessEntry.busy = false;
+          if (error) {
+            emit(`data: ${JSON.stringify({ error: { message: error, type: "vibe_cli_error" } })}\n\n`);
+          } else {
+            const promptTokens = usage?.inputTokens ?? Math.ceil(promptText.length / 4);
+            const completionTokens = usage?.outputTokens ?? Math.ceil(totalText.length / 4);
+            emitChunk({}, finishReason, {
+              prompt_tokens: promptTokens,
+              completion_tokens: completionTokens,
+              total_tokens: usage?.totalTokens ?? promptTokens + completionTokens,
+              estimated: !usage,
+            });
+          }
+          emit("data: [DONE]\n\n");
+          controller.close();
+        };
+
+        const onAbort = () => {
+          if (sessionId) acp.cancel(sessionId);
+          finish("Request aborted");
+        };
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort);
+        }
+
+        const turn = {
+          tools,
+          capture: ({ name, args }) => {
+            if (toolEmitted || finished) return;
+            toolEmitted = true;
+            const callId = `call_${crypto.randomBytes(6).toString("hex")}`;
+            if (!roleEmitted) {
+              emitChunk({ role: "assistant", content: null });
+              roleEmitted = true;
+            }
+            emitChunk({
+              tool_calls: [{
+                index: 0,
+                id: callId,
+                type: "function",
+                function: { name, arguments: JSON.stringify(args ?? {}) },
+              }],
+            });
+            if (sessionId) acp.cancel(sessionId);
+            finish(null, "tool_calls");
+          },
+          onUpdate: (update) => {
+            const type = update.sessionUpdate;
+            if (type === "agent_message_chunk") {
+              const text = update.content?.text || "";
+              if (text) emitDelta(text);
+            } else if (type === "agent_thought_chunk") {
+              // internal reasoning — suppressed
+            }
+          },
+          decidePermission: (params) => {
+            const options = Array.isArray(params?.options) ? params.options : [];
+            // Vibe asks once per effect; the option names say what runs
+            // ("every mcp_r9.<tool> call"). Approve only our connector.
+            const targetsOurConnector = options.some((o) => {
+              const label = `${o.optionId || ""} ${o.name || ""}`;
+              return /allow|approve|accept/i.test(label) && label.includes(`${MCP_GROUP}.`);
+            });
+            const pick = targetsOurConnector
+              ? options.find((o) => /allow_once|allow_always/.test(`${o.kind || ""} ${o.optionId || ""}`))
+              : options.find((o) => /reject|deny|decline|cancel/i.test(`${o.kind || ""} ${o.optionId || ""} ${o.name || ""}`));
+            if (!pick) return { outcome: "cancelled" };
+            return { outcome: "selected", optionId: pick.optionId };
+          },
+          fail: (err) => finish(`vibe-acp: ${err.message}`),
+        };
+
+        // ── conversation: reuse the open ACP session, or flatten a new one ──
+        let promptText = "";
+        let convKey = null;
+
+        const openFresh = async () => {
+          const systemBlock = buildSystemBlock(tools);
+          promptText = systemBlock ? `${systemBlock}\n\n${buildPromptText(messages)}` : buildPromptText(messages);
+          sessionId = await acp.openSession({
+            cwd,
+            mcpUrl: tools.length ? `http://127.0.0.1:${port}/mcp/${token}` : null,
+            model,
+            turn,
+          });
+          sessEntry = { sessionId, messagesJson: JSON.stringify(messages), busy: false };
+          acp.remember(convKey, sessEntry);
+        };
+
+        mcpState.turns.set(token, turn);
+
+        (async () => {
+          await acp.ensure();
+          if (finished) return;
+          convKey = conversationKey(messages);
+          const existing = acp.sessions.get(convKey);
+          let continuation = false;
+          if (existing && !existing.busy && isPrefixOf(existing.messagesJson, messages)) {
+            continuation = true;
+            sessionId = existing.sessionId;
+            sessEntry = existing;
+            promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
+          } else {
+            if (existing) acp.forget(convKey);
+            sessEntry = null;
+            await openFresh();
+          }
+          sessEntry.busy = true;
+
+          try {
+            if (finished) return;
+            const result = await acp.prompt(sessionId, promptText, turn);
+            usage = result?.usage || null;
+            if (!finished) {
+              if (!roleEmitted && !toolEmitted) {
+                const text = typeof result?.content === "string" ? result.content : "";
+                if (text) emitDelta(text);
+              }
+              finish(null, "stop");
+            }
+          } catch (err) {
+            if (!finished) {
+              // A continuation can fail when the harness restarted: rebuild once.
+              if (continuation) {
+                acp.forget(convKey);
+                try {
+                  sessEntry = null;
+                  await openFresh();
+                  sessEntry.busy = true;
+                  const result = await acp.prompt(sessionId, promptText, turn);
+                  usage = result?.usage || null;
+                  if (!finished) finish(null, "stop");
+                  return;
+                } catch (err2) {
+                  if (!finished) finish(`vibe: ${err2.message}`);
+                  return;
+                }
+              }
+              finish(`vibe: ${err.message}`);
+            }
+          }
+        })().catch((err) => {
+          if (!finished) finish(`vibe: ${err.message}`);
+        });
+      },
+    });
+
+    return {
+      response: new Response(sseStream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        },
+      }),
+      url: "vibe://acp/stdio",
+      headers: {},
+      transformedBody: {
+        model,
+        stream: !!stream,
+        clientTools: tools.map((t) => t.name),
+        messages: messages.length,
+      },
+    };
+  }
+}
+
+export default VibeCliExecutor;
