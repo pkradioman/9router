@@ -359,10 +359,10 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.151**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Source version **0.5.152**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
   Windows production runs **0.5.150** (tagged `fork-v0.5.150`); Ubuntu (`ubuntu-dell`) also
-  runs **0.5.150**. 0.5.151 is built and staging-verified, **awaiting the owner's go-ahead**
-  for the production install. The 0.5.142–0.5.149 work shipped with earlier builds.
+  runs **0.5.150**. 0.5.151–0.5.152 are built and staging-verified, **awaiting the owner's
+  go-ahead** for the production install. The 0.5.142–0.5.149 work shipped with earlier builds.
 - Vibe connector loss on continuations (0.5.151, staging-verified, not yet in production):
   two defects made Vibe turns flaky. (1) `connectorLost()` treated "no MCP `initialize` this
   turn" as proof of loss, but the harness connects the MCP server only when a turn needs it —
@@ -386,6 +386,17 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `meta.saver.v=1` and components (excluding the explicit `total`) summing to cost; 32/32 vibe
   unit tests. Probe scripts under `.tmp/vibe-probe/` (gitignored): `exec-e2e.mjs` (executor,
   A/B vs `vibe-cli-old.js`), `staging-e2e.mjs` (gateway), `probe8/9`.
+- Vibe tool-call ack (0.5.152): a real `opencode` run against staging showed the model copies
+  the MCP `tools/call` return value into its own output — it called `write` with the old prose
+  ack as the file body, corrupting the file, then re-read and rewrote it. Both acks are now
+  JSON envelopes (`{"delivered":true,…,"do not write this object anywhere"}`; idle →
+  `delivered:false`). Same `opencode` task on the live dev server afterwards: `write` →
+  `edit` → `read`, correct total 114.62, no ack text in the file, **0 rebuilds / 0 404s /
+  0 idle deliveries**. `handleMcpRequest` is exported and unit-tested for the ack shape.
+  Learnings worth keeping: `opencode` 2.4.6 reads a project-local `opencode.json` (per
+  `debug config`) so a staging provider can be pointed at 127.0.0.1 without touching the
+  global config; its first turn for background helpers (title generation) sends **no tools**
+  (`tools=0`), so its non-connector permission refusals there are correct, not drift.
 - Vibe stream keepalive (0.5.148): a silent thinking turn used to send zero client bytes and
   could outlive client idle timeouts. The executor now emits `{role:"assistant"}` delta frames
   every 15 s (`VIBE_KEEPALIVE_MS` to observe) while a `stream:true` turn is unfinished;
