@@ -302,6 +302,8 @@ export function ensureMcpServer(log) {
         } catch {
           /* ignore */
         }
+        const shape = String(req.url || "").replace(/\/[0-9a-f]{8,}$/, "/<tok>");
+        log?.info?.("VIBE", `mcp ${msg?.method || "?"} ${shape} ${turn ? "ok" : "unknown-token"}`);
         if (!turn || !msg || Array.isArray(msg)) {
           res.writeHead(404);
           res.end();
@@ -874,6 +876,7 @@ export class VibeCliExecutor extends BaseExecutor {
             turn,
           });
           sessEntry = { sessionId, messagesJson: JSON.stringify(identityMessages(messages)), busy: false, mcpToken: token };
+          log?.info?.("VIBE", `mcp url bound (fresh session, tools=${tools.length})`);
           keepSession = remember;
           if (remember) acp.remember(convKey, sessEntry);
         };
@@ -898,6 +901,7 @@ export class VibeCliExecutor extends BaseExecutor {
               sessionToken: existing.mcpToken,
               turn,
             });
+            log?.info?.("VIBE", `mcp continuation rebind (${existing.mcpToken ? "session token" : "per-request token"})`);
             promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
             promptText = withJsonInstruction(promptText);
             existing.messagesJson = identityJson;
