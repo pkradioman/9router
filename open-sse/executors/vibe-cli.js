@@ -318,7 +318,8 @@ export function ensureMcpServer(log) {
           /* ignore */
         }
         const shape = String(req.url || "").replace(/\/[0-9a-f]{8,}/, `/${token.slice(0, 6)}…`);
-        log?.info?.("VIBE", `mcp ${msg?.method || "?"} ${shape} ${turn ? `ok turn=${turn.id || "?"}` : "unknown-token"}`);
+        const callName = msg?.method === "tools/call" ? ` name=${msg.params?.name || "?"}` : "";
+        log?.info?.("VIBE", `mcp ${msg?.method || "?"}${callName} ${shape} ${turn ? `ok turn=${turn.id || "?"}` : "unknown-token"}`);
         if (!turn || !msg || Array.isArray(msg)) {
           res.writeHead(404);
           res.end();
@@ -919,6 +920,7 @@ export class VibeCliExecutor extends BaseExecutor {
           },
           fail: (err) => finish(`vibe-acp: ${err.message}`),
         };
+        log?.info?.("VIBE", `turn ${turn.id} start tools=${tools.length} toolsFp=${toolsFingerprint.slice(0, 6)}`);
 
         // ── conversation: reuse the open ACP session, or flatten a new one ──
         let promptText = "";
