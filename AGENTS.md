@@ -360,12 +360,14 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 ## Current state
 
 - Source version **0.5.152**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Windows production runs **0.5.149** (tagged `fork-v0.5.149`; `fork-v0.5.150` was tagged but
-  never installed on Windows). Ubuntu (`ubuntu-dell`) runs **0.5.150**. 0.5.151–0.5.152 are
-  built and staging-verified, **awaiting the owner's go-ahead** for the production install
-  (`dist-electron/9Router-0.5.152-setup.exe`, preflight passed). The 0.5.142–0.5.148 work
-  shipped with earlier builds.
-- Vibe connector loss on continuations (0.5.151, staging-verified, not yet in production):
+  Windows production runs **0.5.152** (`fork-v0.5.152`, installed 2026-12-09; `fork-v0.5.150`
+  was tagged but never installed). Ubuntu (`ubuntu-dell`) still runs **0.5.150** — the owner
+  approved Windows first, Linux rollout deferred. 0.5.142–0.5.151 work shipped with earlier
+  builds. Windows post-install: route cache cleared for BUILD_ID `aI6XiBlG-PdwCYA0B7y65`,
+  healthy + tray ready on 20128, and one real `deploy-ai/deepseek-ai/deepseek-v4.1-flash-1017`
+  request → 200 "ok" in 1.6 s with a priced row (`priced:true`, saver v=1, components summing
+  to cost 0.00004715).
+- Vibe connector loss on continuations (0.5.151, in Windows production since 0.5.152):
   two defects made Vibe turns flaky. (1) `connectorLost()` treated "no MCP `initialize` this
   turn" as proof of loss, but the harness connects the MCP server only when a turn needs it —
   probe 8 measured fresh plain-text turns connecting 1/3 while answering correctly — so the
