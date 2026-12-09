@@ -408,6 +408,9 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   with a stable `toolsFp=59947e`, 0 rebuilds / 0 404s / 0 idle deliveries / 0 non-connector
   permissions, all 4 connector `tools/call` (`shell`→`write`/`edit`/`read`) allowed, 5 usage
   rows priced with `saver.v=1` and components summing to cost.
+  Concurrency regression on the same build: two simultaneous `opencode run` clients with
+  deliberately swapped content (ca: `alpha`/`bravo`, cb: `delta`/`echo`) each wrote only its
+  own words to its own tokens (`ca67ae…`, `7a6793…`) — 0 cross-feed, 0 rebuilds, 0 404s.
 - Vibe stream keepalive (0.5.148): a silent thinking turn used to send zero client bytes and
   could outlive client idle timeouts. The executor now emits `{role:"assistant"}` delta frames
   every 15 s (`VIBE_KEEPALIVE_MS` to observe) while a `stream:true` turn is unfinished;
