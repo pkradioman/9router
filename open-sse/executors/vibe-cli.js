@@ -239,6 +239,15 @@ export function bindTurnToken(turns, { newToken, sessionToken, turn }) {
   return token;
 }
 
+/**
+ * A tools-bearing turn whose connector never got an MCP initialize answered
+ * without the tools (the model believes none exist). `tool_choice:"none"`
+ * means the client forbade calls, so its absence proves nothing.
+ */
+export function connectorLost({ hasTools, toolChoice, initSeen }) {
+  return hasTools && toolChoice !== "none" && !initSeen;
+}
+
 function mcpReply(res, msg, result) {
   if (msg.id === undefined) {
     res.writeHead(202, { "mcp-session-id": "9router" });
@@ -252,6 +261,10 @@ function mcpReply(res, msg, result) {
 function handleMcpRequest(turn, msg, res) {
   switch (msg.method) {
     case "initialize":
+      // Proof the harness actually connected the connector declared in
+      // session/new; the executor holds the answer until this arrives.
+      turn.mcpInitSeen = true;
+      turn.onMcpInit?.();
       return mcpReply(res, msg, {
         protocolVersion: msg.params?.protocolVersion || "2025-06-18",
         capabilities: { tools: { listChanged: false } },
@@ -269,6 +282,8 @@ function handleMcpRequest(turn, msg, res) {
     case "tools/call": {
       const name = msg.params?.name || "";
       const args = msg.params?.arguments ?? {};
+      turn.mcpInitSeen = true;
+      turn.onMcpInit?.();
       turn.capture({ name, args });
       return mcpReply(res, msg, {
         content: [{ type: "text", text: "(tool call delivered to the client)" }],
@@ -740,8 +755,7 @@ export class VibeCliExecutor extends BaseExecutor {
         let stopBuffer = "";
         let stopped = false;
 
-        const emitDelta = (text) => {
-          if (stopped) return;
+        const pushDelta = (text) => {
           if (!stopSeqs.length) return emitRaw(text);
           stopBuffer += text;
           let cut = -1;
@@ -762,6 +776,27 @@ export class VibeCliExecutor extends BaseExecutor {
             stopBuffer = stopBuffer.slice(-stopHold);
             if (emitText) emitRaw(emitText);
           }
+        };
+
+        // Tools-bearing turns hold their text until the harness proves it
+        // connected the MCP connector (see the rebind/retry ladder below):
+        // text produced without the connector is the model flailing, and it
+        // must be droppable, not already on the client's wire.
+        let gateOpen = tools.length === 0;
+        const held = [];
+        const openGate = () => {
+          if (gateOpen) return;
+          gateOpen = true;
+          while (held.length && !stopped) pushDelta(held.shift());
+          held.length = 0;
+        };
+        const emitDelta = (text) => {
+          if (stopped) return;
+          if (!gateOpen) {
+            held.push(text);
+            return;
+          }
+          pushDelta(text);
         };
 
         const finish = (error, finishReason = "stop") => {
@@ -847,6 +882,8 @@ export class VibeCliExecutor extends BaseExecutor {
         const turn = {
           id: crypto.randomBytes(3).toString("hex"),
           tools,
+          mcpInitSeen: false,
+          onMcpInit: openGate,
           // One run_typescript call can invoke several mcp_r9 tools; collect them
           // for a short window so the client receives every call, not just the first.
           capture: ({ name, args }) => {
@@ -909,6 +946,13 @@ export class VibeCliExecutor extends BaseExecutor {
 
         mcpState.turns.set(activeToken, turn);
 
+        // The harness can create a session that never connects the MCP server
+        // declared in session/new (seen on a cold child and when two sessions
+        // are created together); the model then answers believing no tools
+        // exist. Without an initialize for this turn the answer is unusable, so
+        // it must be retried, never relayed.
+        const lostConnector = () => connectorLost({ hasTools: tools.length > 0, toolChoice: b.tool_choice, initSeen: turn.mcpInitSeen });
+
         (async () => {
           await acp.ensure();
           if (finished) return;
@@ -943,19 +987,52 @@ export class VibeCliExecutor extends BaseExecutor {
           sessEntry.busy = true;
 
           try {
-            if (finished) return;
-            const result = await acp.prompt(sessionId, promptText, turn);
-            usage = result?.usage || null;
-            if (!finished) {
+            for (let attempt = 1; ; attempt++) {
+              if (finished) return;
+              turn.mcpInitSeen = false;
+              const result = await acp.prompt(sessionId, promptText, turn);
+              usage = result?.usage || null;
+              if (finished) return;
               if (pendingCalls.length) {
                 flushCalls();
                 return;
               }
+              if (lostConnector()) {
+                if (attempt >= 3) {
+                  log?.info?.("VIBE", `connector missing turn=${turn.id} attempt=${attempt} — giving up`);
+                  finish("vibe: the harness did not register the MCP connector (r9); no tool could be offered");
+                  return;
+                }
+                log?.info?.("VIBE", `connector missing turn=${turn.id} attempt=${attempt}${continuation ? " (continuation)" : ""} — rebuilding session`);
+                continuation = false;
+                held.length = 0;
+                stopBuffer = "";
+                stopped = false;
+                totalText = "";
+                usage = null;
+                if (convKey) acp.forget(convKey);
+                if (attempt === 2) {
+                  // A fresh session alone did not help: the host's MCP
+                  // registration is wedged, and only a new process clears it.
+                  log?.info?.("VIBE", "restarting vibe-acp to recover the MCP connector");
+                  acp._stopChild();
+                } else {
+                  await new Promise((r) => setTimeout(r, 500));
+                }
+                await acp.ensure();
+                if (finished) return;
+                sessEntry = null;
+                await openFresh();
+                sessEntry.busy = true;
+                continue;
+              }
+              openGate();
               if (!roleEmitted && !toolEmitted) {
                 const text = typeof result?.content === "string" ? result.content : "";
                 if (text) emitDelta(text);
               }
               finish(null, "stop");
+              return;
             }
           } catch (err) {
             if (!finished) {
@@ -969,7 +1046,10 @@ export class VibeCliExecutor extends BaseExecutor {
                   sessEntry.busy = true;
                   const result = await acp.prompt(sessionId, promptText, turn);
                   usage = result?.usage || null;
-                  if (!finished) finish(null, "stop");
+                  if (!finished) {
+                    openGate();
+                    finish(null, "stop");
+                  }
                   return;
                 } catch (err2) {
                   if (!finished) finish(`vibe: ${err2.message}`);
