@@ -376,9 +376,12 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `*deepseek*`/`*glm*` patterns and `modality.js` replaced every image with
   `[image omitted: model has no vision support]` before the executor ran. `PROVIDER_CAPABILITIES`
   now carries `vibe-cli` + `vibe` overrides (chatCore resolves the id, other sites may pass the
-  alias). Verified on dev 0.5.149 over a staging-data snapshot: `attaching 1 image(s)`, the
-  model read a 1×1 PNG ("Orange."), URL probe → 502 with the explicit message; 67/67 vibe
-  unit tests.
+  alias). Verified on dev 0.5.149 over a staging-data snapshot with locally rendered 7-seg
+  digits: fresh turn (non-stream) answered "42", the follow-up turn with a new image
+  (continuation, SSE) answered "17" — both exact, `attaching 1 image(s) (fresh session)` and
+  `(continuation)` logged; a URL image → 502 with the explicit message; identical image bytes
+  reuse the same harness attachment id (a probe bug that rendered both digits alike surfaced
+  this). 67/67 vibe unit tests.
 - Mandatory thinking floor (0.5.147, staging): every Vibe session is opened at `thinking=high`
   regardless of the client. The harness exposes `thinking` (off/low/medium/high/max) as a
   session config option, inherited globally by new sessions, and a model change resets it, so
