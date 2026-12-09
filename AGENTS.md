@@ -355,8 +355,8 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 ## Current state
 
 - Source version **0.5.149**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Windows production still runs **0.5.141**; 0.5.142–0.5.149 are staging-verified, pending
-  promotion.
+  Windows production runs **0.5.149** (installed 2026-12-09, tagged `fork-v0.5.149`); the
+  0.5.142–0.5.148 work shipped with it. Ubuntu (`ubuntu-dell`) runs the same version.
 - Vibe stream keepalive (0.5.148): a silent thinking turn used to send zero client bytes and
   could outlive client idle timeouts. The executor now emits `{role:"assistant"}` delta frames
   every 15 s (`VIBE_KEEPALIVE_MS` to observe) while a `stream:true` turn is unfinished;
@@ -420,12 +420,14 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   four continuation connector misses self-healed at attempt 1 with no 502, usage rows priced
   (`meta.saver.v=1`, components excluding the explicit `total` sum to cost), 84/84 unit
   tests.
-- Windows production runs **0.5.141** (installed 2026-12-09, tagged `fork-v0.5.141`); data dir
-  `%APPDATA%\9router`. Install verified: route cache cleared for the new build, healthy,
-  tray ready, and a real `vibe/deepseek-v4-1-flash-1017` request returned 200 with a priced
-  `usageHistory` row (`meta.saver.v=1`, cost 0.00006986, components sum to total).
-  Staging was exercised on 0.5.141 (`127.0.0.1:20129`, `%APPDATA%\9router-staging`) and is
-  stopped now; 20129 is free.
+- Windows production runs **0.5.149** (installed 2026-12-09, tagged `fork-v0.5.149`); data dir
+  `%APPDATA%\9router`. Install verified: route cache cleared for BUILD_ID `1vXEEnRqKfA_iXTC7_uZf`,
+  healthy, tray ready, zero route-cache failures, and a real `nexus/auto` request returned 200
+  in 2.5s with a priced `usageHistory` row (`meta.saver.v=1`, cost 0.000944). Staging was
+  exercised on 0.5.149 (`127.0.0.1:20129`, seeded from a production snapshot) and is stopped
+  now; 20129 is free. Packaging hit the documented `EBUSY default_app.asar`, so it used the
+  outside-the-repo workaround with a fully expanded output path (`%LOCALAPPDATA%` is not
+  expanded in Git Bash).
 - Vibe ACP throughput + memory (0.5.141, replaces 0.5.140 which was never installed):
   `openSession` no longer calls `session/set_config_option` when `session/new` already
   reports the requested model, and the writes that remain are serialized (`_withModelLock`)
