@@ -361,13 +361,13 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 - Source version **0.5.152**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
   Windows production runs **0.5.152** (`fork-v0.5.152`, installed 2026-12-09; `fork-v0.5.150`
-  was tagged but never installed). Ubuntu (`ubuntu-dell`) still runs **0.5.150** — the owner
-  approved Windows first, Linux rollout deferred. 0.5.142–0.5.151 work shipped with earlier
-  builds. Windows post-install: route cache cleared for BUILD_ID `aI6XiBlG-PdwCYA0B7y65`,
+  was tagged but never installed). Ubuntu (`ubuntu-dell`) also runs **0.5.152** (installed
+  2026-12-09 after Windows; 0.5.150 kept for rollback). 0.5.142–0.5.151 work shipped with
+  earlier builds. Windows post-install: route cache cleared for BUILD_ID `aI6XiBlG-PdwCYA0B7y65`,
   healthy + tray ready on 20128, and one real `deploy-ai/deepseek-ai/deepseek-v4.1-flash-1017`
   request → 200 "ok" in 1.6 s with a priced row (`priced:true`, saver v=1, components summing
   to cost 0.00004715).
-- Vibe connector loss on continuations (0.5.151, in Windows production since 0.5.152):
+- Vibe connector loss on continuations (0.5.151, in production since 0.5.152 on both hosts):
   two defects made Vibe turns flaky. (1) `connectorLost()` treated "no MCP `initialize` this
   turn" as proof of loss, but the harness connects the MCP server only when a turn needs it —
   probe 8 measured fresh plain-text turns connecting 1/3 while answering correctly — so the
@@ -607,14 +607,29 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   Windows Credential Manager otherwise; the keyring is unreadable from an ssh (session 0)
   process, so authenticate in the user's session with `vibe --setup` (keyring) or set a
   user-level `MISTRAL_API_KEY` and restart the app.
-- Ubuntu x64 AppImage **0.5.150** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.150/`
-  (0.5.149 kept for rollback), desktop entry rewritten explicitly (no sed), data
-  `~/.local/share/9router-linux-desktop`, relaunched 2026-12-09 via `gtk-launch` in the
-  GNOME/Wayland session. Artifact `9Router-0.5.150-x86_64.AppImage` (146,224,766 bytes,
-  sha256 `4a93e92d…`, commit eb3c13ed), built on `rerun-build`, hash-verified after copy out
-  and again on the host. Verified: BUILD_ID `VQwTjm4sM8UzQXt_4uqoV`, route cache cleared for
-  it, healthy, tray ready, `/api/version` 0.5.150, and one live tools-bearing
-  `vibe/deepseek-v4-1-flash-1017` request → 200 `tool_calls` that logged
+- Ubuntu x64 AppImage **0.5.152** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.152/`
+  (0.5.150 kept for rollback), desktop entry rewritten explicitly, relaunched 2026-12-09 via
+  `gtk-launch` in the GNOME/Wayland session. Artifact `9Router-0.5.152-x86_64.AppImage`
+  (146,228,929 bytes, sha256 `abdf6af9…`, commit 57c99c55), built on `rerun-build`,
+  hash-verified after copy out and again on the host. Verified: BUILD_ID `oSLZBM6RA8Sqm6Rd8Qz6G`,
+  route cache cleared for it, healthy, tray ready, `/api/version` 0.5.152, and one live
+  `deploy-ai/deepseek-ai/deepseek-v4.1-flash-1017` request → 200 "ok" in 1.6 s. Stopping the
+  old build needed killing the orphaned `next-server` child (pid from `ss -ltnp`) as well as
+  the AppImage main, or 20128 stays bound.
+  Pricing gap found and fixed there: the `deploy-ai` node's prefix is `deploy-ai`, and this
+  box's kv never had the `deploy-ai` rate scope (every 0.5.150-era row for that connection is
+  `priced:false`, cost 0), so the first post-upgrade request also priced false. Added the
+  same rates Windows carries (in 0.1 / out 0.35 / cached 0.003 / reasoning 0.35) through
+  `PATCH /api/pricing` with the local CLI token → next request `priced:true`, components sum
+  to cost 0.00002232, saver v=1.
+- Ubuntu x64 AppImage **0.5.150** history: `~/.local/opt/9router-0.5.150/`
+  (0.5.152 above supersedes it), desktop entry rewritten explicitly (no sed), data
+  `~/.local/share/9router-linux-desktop`. Artifact `9Router-0.5.150-x86_64.AppImage`
+  (146,224,766 bytes, sha256 `4a93e92d…`, commit eb3c13ed), built on `rerun-build`,
+  hash-verified after copy out and again on the host. Verified: BUILD_ID
+  `VQwTjm4sM8UzQXt_4uqoV`, route cache cleared for it, healthy, tray ready,
+  `/api/version` 0.5.150, and one live tools-bearing `vibe/deepseek-v4-1-flash-1017` request
+  → 200 `tool_calls` that logged
   `permission connector turn=… call=effect-… pick=allow_once options=[allow_once:… reject…]`
   — the new attributing line works in the shipped bundle. Usage row priced (`priced:true`,
   cost 0.0000951, components sum to total, saver v=1).
