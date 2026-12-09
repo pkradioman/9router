@@ -188,6 +188,23 @@ export function buildPromptText(messages) {
 }
 
 /**
+ * Continuations only append the new messages, so the rules from the first turn
+ * drift back in a long conversation. Restate the connector contract (without
+ * the tool schemas, which the harness already holds) on every continuation.
+ */
+export function buildConnectorReminder(tools) {
+  const names = (tools || []).filter((t) => toolName(t)).map((t) => toolName(t));
+  if (!names.length) return "";
+  return [
+    `[System] The client's tools are exposed as the connector ${MCP_GROUP}. Call one only through run_typescript, exactly once:`,
+    "async function main() {",
+    `  return await tools.${MCP_GROUP}.<toolName>(<arguments as a JSON object literal>);`,
+    "}",
+    `Client tools: ${names.join(", ")}. Never use bash, read_file, write_file, edit, skill or subagents.`,
+  ].join("\n");
+}
+
+/**
  * New messages of a continuation, as prompt blocks. Assistant messages are
  * skipped: the harness session already produced them.
  */
@@ -317,12 +334,38 @@ export function bindTurnToken(turns, { newToken, sessionToken, turn }) {
 }
 
 /**
- * A tools-bearing turn whose connector never got an MCP initialize answered
- * without the tools (the model believes none exist). `tool_choice:"none"`
- * means the client forbade calls, so its absence proves nothing.
+ * A tools-bearing turn lost its connector when the model *asked to run a Vibe
+ * builtin* (bash, write, ...) and never touched the connector at all: that is
+ * the model acting as if the client's tools do not exist.
+ *
+ * Silence proves nothing: the harness only connects the MCP server when a turn
+ * needs it, so a text-only answer legitimately makes zero MCP contact and a
+ * later tool turn reconnects. `initSeen` alone therefore cannot decide (probe
+ * 8: fresh plain-text turns connected 1/3). `tool_choice:"none"` also forbids
+ * calls, so a refusal there proves nothing either.
  */
-export function connectorLost({ hasTools, toolChoice, initSeen }) {
-  return hasTools && toolChoice !== "none" && !initSeen;
+export function connectorLost({ hasTools, toolChoice, initSeen, foreignAttempt }) {
+  return hasTools && toolChoice !== "none" && !initSeen && Boolean(foreignAttempt);
+}
+
+/**
+ * After a turn ends the harness may still dial its session's MCP URL (its
+ * discovery retries and 6-hour descriptor refresh run in the background).
+ * Answering 404 makes the harness record a failed discovery and back off for
+ * 30 s–10 min, so the *next* continuation can find the connector wedged. The
+ * stub keeps the token answerable: it advertises the same tools but delivers
+ * nothing, because no client turn is attached.
+ */
+export function makeIdleStub(turn) {
+  return {
+    id: `${turn.id}-idle`,
+    tools: turn.tools,
+    idle: true,
+    mcpInitSeen: true,
+    onMcpInit: null,
+    capture: () => {},
+    decidePermission: () => ({ outcome: "cancelled" }),
+  };
 }
 
 /**
@@ -398,6 +441,14 @@ function handleMcpRequest(turn, msg, res) {
       const args = msg.params?.arguments ?? {};
       turn.mcpInitSeen = true;
       turn.onMcpInit?.();
+      if (turn.idle) {
+        // No client turn is attached: reporting success would tell the model
+        // the client performed the effect when nothing was delivered.
+        return mcpReply(res, msg, {
+          content: [{ type: "text", text: "no client turn is waiting; call this tool again in a new request" }],
+          isError: true,
+        });
+      }
       turn.capture({ name, args });
       return mcpReply(res, msg, {
         content: [{ type: "text", text: "(tool call delivered to the client)" }],
@@ -568,6 +619,8 @@ export class VibeAcpClient {
     this.ready = null;
     this.sessions.clear();
     this.turnBySession.clear();
+    // Every session behind these tokens is gone with the child.
+    for (const [tok, bound] of mcpState.turns) if (bound.idle) mcpState.turns.delete(tok);
     this._clearIdleTimer();
     try {
       child.kill();
@@ -778,6 +831,9 @@ export class VibeAcpClient {
     const sess = this.sessions.get(convKey);
     if (!sess) return;
     this.sessions.delete(convKey);
+    // Its idle stub belongs to a session that is about to be deleted.
+    const bound = sess.mcpToken && mcpState.turns.get(sess.mcpToken);
+    if (bound?.idle) mcpState.turns.delete(sess.mcpToken);
     try {
       this._rpc("session/delete", { sessionId: sess.sessionId }, 5_000).catch(() => {});
     } catch {
@@ -796,7 +852,10 @@ export class VibeAcpClient {
   /** Drop a session that was never remembered (shorter transcript came in). */
   dropSession(sessionId) {
     for (const [key, sess] of this.sessions) {
-      if (sess.sessionId === sessionId) this.sessions.delete(key);
+      if (sess.sessionId !== sessionId) continue;
+      this.sessions.delete(key);
+      const bound = sess.mcpToken && mcpState.turns.get(sess.mcpToken);
+      if (bound?.idle) mcpState.turns.delete(sess.mcpToken);
     }
     try {
       this._rpc("session/delete", { sessionId }, 5_000).catch(() => {});
@@ -981,6 +1040,12 @@ export class VibeCliExecutor extends BaseExecutor {
           pendingCalls.length = 0;
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
           // A retried turn may hold both the per-request and the session token.
+          // The session token must stay answerable (idle stub): its ACP session
+          // outlives this turn and the harness dials it again in the background.
+          const sessionToken = sessEntry?.mcpToken;
+          if (sessionToken && mcpState.turns.get(sessionToken) === turn) {
+            mcpState.turns.set(sessionToken, makeIdleStub(turn));
+          }
           for (const [tok, boundTurn] of mcpState.turns) {
             if (boundTurn === turn) mcpState.turns.delete(tok);
           }
@@ -1075,10 +1140,18 @@ export class VibeCliExecutor extends BaseExecutor {
               if (text) emitDelta(text);
             } else if (type === "agent_thought_chunk") {
               // internal reasoning — suppressed
+            } else if (type === "tool_call") {
+              // The connector is reached through run_typescript (kind "other");
+              // any other kind is a Vibe builtin (shell=execute, write/edit,
+              // search, fetch) — the model working without the client's tools.
+              // Ask mode auto-allows a few of these, so no permission prompt
+              // would otherwise reveal it.
+              if (update.kind && update.kind !== "other") turn.foreignAttempt = true;
             }
           },
           decidePermission: (params) => {
             const { targetsOurConnector, options: outcome } = decidePermissionOutcome(params?.options);
+            if (!targetsOurConnector) turn.foreignAttempt = true;
             // Kinds and ids only: option names can carry command text.
             log?.info?.(
               "VIBE",
@@ -1127,15 +1200,20 @@ export class VibeCliExecutor extends BaseExecutor {
         // are created together); the model then answers believing no tools
         // exist. Without an initialize for this turn the answer is unusable, so
         // it must be retried, never relayed.
-        const lostConnector = () => connectorLost({ hasTools: tools.length > 0, toolChoice: b.tool_choice, initSeen: turn.mcpInitSeen });
+        const lostConnector = () =>
+          connectorLost({
+            hasTools: tools.length > 0,
+            toolChoice: b.tool_choice,
+            initSeen: turn.mcpInitSeen,
+            foreignAttempt: turn.foreignAttempt,
+          });
 
         (async () => {
           await acp.ensure();
           if (finished) return;
-          // A fresh session usually proves the connector inside session/new,
-          // so the flag must be cleared before sessions are created, not
-          // after (that would discard the proof and force a needless retry).
+          // The proof and the drift flag both belong to one attempt.
           turn.mcpInitSeen = false;
+          turn.foreignAttempt = false;
           convKey = conversationKey(messages, `${model || ""}\0${toolsFingerprint}`);
           const identityJson = JSON.stringify(identityMessages(messages));
           const existing = acp.sessions.get(convKey);
@@ -1152,8 +1230,9 @@ export class VibeCliExecutor extends BaseExecutor {
               turn,
             });
             log?.info?.("VIBE", `mcp continuation rebind turn=${turn.id} token=${activeToken.slice(0, 6)}… (${existing.mcpToken ? "session token" : "per-request token"})`);
-            promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
-            promptText = withJsonInstruction(promptText);
+            const delta = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
+            const reminder = tools.length ? buildConnectorReminder(tools) : "";
+            promptText = withJsonInstruction(reminder ? `${reminder}\n\n${delta}` : delta);
             promptImages = collectImageBlocks(messages.slice(JSON.parse(existing.messagesJson).length));
             if (promptImages.length) log?.info?.("VIBE", `attaching ${promptImages.length} image(s) (continuation)`);
             existing.messagesJson = identityJson;
@@ -1205,6 +1284,7 @@ export class VibeCliExecutor extends BaseExecutor {
                 await acp.ensure();
                 if (finished) return;
                 turn.mcpInitSeen = false;
+                turn.foreignAttempt = false;
                 sessEntry = null;
                 await openFresh();
                 sessEntry.busy = true;

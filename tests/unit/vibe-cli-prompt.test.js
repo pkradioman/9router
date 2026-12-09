@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildSystemBlock,
+  buildConnectorReminder,
   buildPromptText,
   buildDeltaPromptText,
   conversationKey,
@@ -28,6 +29,14 @@ describe("vibe-cli prompt building", () => {
 
   it("emits nothing without tools", () => {
     expect(buildSystemBlock([])).toBe("");
+  });
+
+  it("restates the connector contract on a continuation without the schemas", () => {
+    const reminder = buildConnectorReminder([echoTool]);
+    expect(reminder).toContain("tools.mcp_r9.<toolName>");
+    expect(reminder).toContain("probe_echo");
+    expect(reminder).not.toContain("input schema");
+    expect(buildConnectorReminder([])).toBe("");
   });
 
   it("flattens OpenAI tool calls and results", () => {

@@ -1,21 +1,51 @@
 import { describe, expect, test } from "vitest";
-import { connectorLost, decidePermissionOutcome } from "open-sse/executors/vibe-cli.js";
+import { connectorLost, decidePermissionOutcome, makeIdleStub } from "open-sse/executors/vibe-cli.js";
 
 describe("connectorLost", () => {
-  test("tools offered but the harness never connected them", () => {
-    expect(connectorLost({ hasTools: true, toolChoice: undefined, initSeen: false })).toBe(true);
+  test("model ran a Vibe builtin and never touched the connector", () => {
+    expect(connectorLost({ hasTools: true, toolChoice: undefined, initSeen: false, foreignAttempt: true })).toBe(true);
   });
 
   test("the harness connected the connector", () => {
-    expect(connectorLost({ hasTools: true, toolChoice: "auto", initSeen: true })).toBe(false);
+    expect(connectorLost({ hasTools: true, toolChoice: "auto", initSeen: true, foreignAttempt: false })).toBe(false);
+  });
+
+  test("a provided connector call is proof even if a builtin was also attempted", () => {
+    expect(connectorLost({ hasTools: true, toolChoice: "auto", initSeen: true, foreignAttempt: true })).toBe(false);
   });
 
   test("no tools were offered", () => {
-    expect(connectorLost({ hasTools: false, toolChoice: undefined, initSeen: false })).toBe(false);
+    expect(connectorLost({ hasTools: false, toolChoice: undefined, initSeen: false, foreignAttempt: true })).toBe(false);
   });
 
-  test("tool_choice none forbids calls, so silence proves nothing", () => {
-    expect(connectorLost({ hasTools: true, toolChoice: "none", initSeen: false })).toBe(false);
+  // The harness connects the MCP server only when a turn needs it (probe 8:
+  // a fresh plain-text turn connected 1/3 and still answered correctly), so
+  // silence alone — no initialize, no builtin — proves nothing.
+  test("a text-only turn makes no MCP contact and is not connector loss", () => {
+    expect(connectorLost({ hasTools: true, toolChoice: undefined, initSeen: false, foreignAttempt: false })).toBe(false);
+  });
+
+  test("tool_choice none forbids calls, so a refusal there proves nothing either", () => {
+    expect(connectorLost({ hasTools: true, toolChoice: "none", initSeen: false, foreignAttempt: true })).toBe(false);
+  });
+});
+
+describe("makeIdleStub", () => {
+  const turn = { id: "abc123", tools: [{ name: "write" }], capture: () => { throw new Error("must not capture"); } };
+
+  test("keeps the session's tools advertised after the turn ends", () => {
+    const stub = makeIdleStub(turn);
+    expect(stub.idle).toBe(true);
+    expect(stub.tools).toBe(turn.tools);
+    expect(stub.mcpInitSeen).toBe(true);
+  });
+
+  test("delivers nothing: no turn is waiting for a call", () => {
+    expect(() => makeIdleStub(turn).capture({ name: "write", args: {} })).not.toThrow();
+  });
+
+  test("refuses effects that arrive after the turn ended", () => {
+    expect(makeIdleStub(turn).decidePermission()).toEqual({ outcome: "cancelled" });
   });
 });
 
