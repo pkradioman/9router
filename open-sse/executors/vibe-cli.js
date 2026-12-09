@@ -956,6 +956,10 @@ export class VibeCliExecutor extends BaseExecutor {
         (async () => {
           await acp.ensure();
           if (finished) return;
+          // A fresh session usually proves the connector inside session/new,
+          // so the flag must be cleared before sessions are created, not
+          // after (that would discard the proof and force a needless retry).
+          turn.mcpInitSeen = false;
           convKey = conversationKey(messages, `${model || ""}\0${toolsFingerprint}`);
           const identityJson = JSON.stringify(identityMessages(messages));
           const existing = acp.sessions.get(convKey);
@@ -989,7 +993,6 @@ export class VibeCliExecutor extends BaseExecutor {
           try {
             for (let attempt = 1; ; attempt++) {
               if (finished) return;
-              turn.mcpInitSeen = false;
               const result = await acp.prompt(sessionId, promptText, turn);
               usage = result?.usage || null;
               if (finished) return;
@@ -1021,6 +1024,7 @@ export class VibeCliExecutor extends BaseExecutor {
                 }
                 await acp.ensure();
                 if (finished) return;
+                turn.mcpInitSeen = false;
                 sessEntry = null;
                 await openFresh();
                 sessEntry.busy = true;
