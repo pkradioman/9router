@@ -333,6 +333,7 @@ export class VibeAcpClient {
     this.pending = new Map();
     this.sessions = new Map();
     this.turnBySession = new Map();
+    this.promptBySession = new Map();
     this.modelWriteChain = Promise.resolve();
     this.idleStopMs = ACP_IDLE_STOP_MS;
     this.idleSweepMs = IDLE_SWEEP_INTERVAL_MS;
@@ -435,6 +436,7 @@ export class VibeAcpClient {
     this.ready = null;
     this.sessions.clear();
     this.turnBySession.clear();
+    this.promptBySession.clear();
     this._clearIdleTimer();
     try {
       child.kill();
@@ -568,11 +570,27 @@ export class VibeAcpClient {
   }
 
   async prompt(sessionId, text, turn) {
-    this.attachTurn(sessionId, turn);
-    return this._rpc("session/prompt", {
-      sessionId,
-      prompt: [{ type: "text", text }],
-    }, TURN_TIMEOUT_MS);
+    // A tool-call turn finishes as soon as the call is captured, while its own
+    // prompt RPC is still unwinding from the cancel. Sending the next prompt
+    // into that window makes the harness reject it as busy, so serialize per
+    // session (bounded: a cancel the harness never answers must not hang us).
+    const prev = this.promptBySession.get(sessionId);
+    const run = (async () => {
+      if (prev) {
+        await Promise.race([prev.catch(() => {}), new Promise((r) => setTimeout(r, 60_000).unref?.())]);
+      }
+      this.attachTurn(sessionId, turn);
+      return this._rpc("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text }],
+      }, TURN_TIMEOUT_MS);
+    })();
+    this.promptBySession.set(sessionId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.promptBySession.get(sessionId) === run) this.promptBySession.delete(sessionId);
+    }
   }
 
   cancel(sessionId) {
