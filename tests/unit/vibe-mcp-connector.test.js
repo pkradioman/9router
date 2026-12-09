@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { connectorLost, decidePermissionOutcome, makeIdleStub } from "open-sse/executors/vibe-cli.js";
+import { handleMcpRequest } from "open-sse/executors/vibe-cli.js";
 
 describe("connectorLost", () => {
   test("model ran a Vibe builtin and never touched the connector", () => {
@@ -97,5 +98,42 @@ describe("decidePermissionOutcome", () => {
 
   test("missing options answer cancelled rather than throwing", () => {
     expect(decidePermissionOutcome(undefined).options).toEqual({ outcome: "cancelled" });
+  });
+});
+
+describe("tools/call ack", () => {
+  const callMsg = { id: 7, method: "tools/call", params: { name: "write", arguments: { path: "a.txt" } } };
+  const run = (turn) => {
+    let body = "";
+    const res = {
+      writeHead: () => {},
+      end: (s) => { body = s; },
+    };
+    handleMcpRequest(turn, callMsg, res);
+    return JSON.parse(body).result;
+  };
+  const liveTurn = () => {
+    const seen = [];
+    return { id: "t1", tools: [], capture: (c) => seen.push(c), onMcpInit: () => {}, seen };
+  };
+
+  // A live opencode run wrote the old prose ack into the target file, because
+  // the model treats the tool result as text to copy. The ack must be an
+  // envelope that says the real result is still coming.
+  test("a delivered call acks with a machine envelope, not prose", () => {
+    const turn = liveTurn();
+    const result = run(turn);
+    const text = result.content[0].text;
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(text).delivered).toBe(true);
+    expect(text).toMatch(/do not write this object/);
+    expect(turn.seen).toEqual([{ name: "write", args: { path: "a.txt" } }]);
+  });
+
+  test("an idle session delivers nothing and says so", () => {
+    const turn = { ...makeIdleStub(liveTurn()), mcpInitSeen: true };
+    const result = run(turn);
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text).delivered).toBe(false);
   });
 });

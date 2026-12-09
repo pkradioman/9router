@@ -415,7 +415,16 @@ function mcpReply(res, msg, result) {
   res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
 }
 
-function handleMcpRequest(turn, msg, res) {
+/**
+ * The harness hands this result back to the model as the tool's return value,
+ * and a model will happily copy a plain sentence into its output (seen live:
+ * `write` was called with the ack text as the file body). It must read as an
+ * envelope the model waits on, not as content.
+ */
+const ACK_DELIVERED = '{"delivered":true,"note":"the client executes this call; its real result arrives as the next message — do not write this object anywhere"}';
+const ACK_NO_TURN = '{"delivered":false,"error":"no client turn is waiting; call the tool again in a new request"}';
+
+export function handleMcpRequest(turn, msg, res) {
   switch (msg.method) {
     case "initialize":
       // Proof the harness actually connected the connector declared in
@@ -444,16 +453,10 @@ function handleMcpRequest(turn, msg, res) {
       if (turn.idle) {
         // No client turn is attached: reporting success would tell the model
         // the client performed the effect when nothing was delivered.
-        return mcpReply(res, msg, {
-          content: [{ type: "text", text: "no client turn is waiting; call this tool again in a new request" }],
-          isError: true,
-        });
+        return mcpReply(res, msg, { content: [{ type: "text", text: ACK_NO_TURN }], isError: true });
       }
       turn.capture({ name, args });
-      return mcpReply(res, msg, {
-        content: [{ type: "text", text: "(tool call delivered to the client)" }],
-        isError: false,
-      });
+      return mcpReply(res, msg, { content: [{ type: "text", text: ACK_DELIVERED }], isError: false });
     }
     case "ping":
       return mcpReply(res, msg, {});
