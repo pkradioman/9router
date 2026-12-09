@@ -302,8 +302,8 @@ export function ensureMcpServer(log) {
         } catch {
           /* ignore */
         }
-        const shape = String(req.url || "").replace(/\/[0-9a-f]{8,}$/, "/<tok>");
-        log?.info?.("VIBE", `mcp ${msg?.method || "?"} ${shape} ${turn ? "ok" : "unknown-token"}`);
+        const shape = String(req.url || "").replace(/\/[0-9a-f]{8,}/, `/${token.slice(0, 6)}…`);
+        log?.info?.("VIBE", `mcp ${msg?.method || "?"} ${shape} ${turn ? `ok turn=${turn.id || "?"}` : "unknown-token"}`);
         if (!turn || !msg || Array.isArray(msg)) {
           res.writeHead(404);
           res.end();
@@ -824,6 +824,7 @@ export class VibeCliExecutor extends BaseExecutor {
         };
 
         const turn = {
+          id: crypto.randomBytes(3).toString("hex"),
           tools,
           // One run_typescript call can invoke several mcp_r9 tools; collect them
           // for a short window so the client receives every call, not just the first.
@@ -869,6 +870,10 @@ export class VibeCliExecutor extends BaseExecutor {
           const systemBlock = buildSystemBlock(tools);
           promptText = systemBlock ? `${systemBlock}\n\n${buildPromptText(messages)}` : buildPromptText(messages);
           promptText = withJsonInstruction(promptText);
+          // A continuation that failed may have dropped this turn's token from
+          // the map (bindTurnToken deletes it); the new session/new connect must
+          // find it again or the harness registers no connector at all.
+          mcpState.turns.set(token, turn);
           sessionId = await acp.openSession({
             cwd,
             mcpUrl: tools.length ? `http://127.0.0.1:${port}/mcp/${token}` : null,
@@ -876,7 +881,7 @@ export class VibeCliExecutor extends BaseExecutor {
             turn,
           });
           sessEntry = { sessionId, messagesJson: JSON.stringify(identityMessages(messages)), busy: false, mcpToken: token };
-          log?.info?.("VIBE", `mcp url bound (fresh session, tools=${tools.length})`);
+          log?.info?.("VIBE", `mcp url bound (fresh session, tools=${tools.length}, token=${token.slice(0, 6)}…)`);
           keepSession = remember;
           if (remember) acp.remember(convKey, sessEntry);
         };
@@ -901,7 +906,7 @@ export class VibeCliExecutor extends BaseExecutor {
               sessionToken: existing.mcpToken,
               turn,
             });
-            log?.info?.("VIBE", `mcp continuation rebind (${existing.mcpToken ? "session token" : "per-request token"})`);
+            log?.info?.("VIBE", `mcp continuation rebind turn=${turn.id} token=${activeToken.slice(0, 6)}… (${existing.mcpToken ? "session token" : "per-request token"})`);
             promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
             promptText = withJsonInstruction(promptText);
             existing.messagesJson = identityJson;
@@ -935,6 +940,7 @@ export class VibeCliExecutor extends BaseExecutor {
             if (!finished) {
               // A continuation can fail when the harness restarted: rebuild once.
               if (continuation) {
+                log?.info?.("VIBE", `continuation failed (${err.message}); rebuilding a fresh session`);
                 acp.forget(convKey);
                 try {
                   sessEntry = null;
