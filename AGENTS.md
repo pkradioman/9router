@@ -408,6 +408,21 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   ~190 s — inside the 600 s turn timeout, but the slowest turns seen so far. opencode's
   shell tool backgrounds commands after ~0.3 s, so long test runs come back as output files
   the model must poll.
+- Permission denials explained (2026-12-09, diagnosed on ubuntu `ses_da543600…`): opencode's
+  report "shell and file writes are now denied by the approval callback (`tool_denied`)" is
+  the Vibe harness's own ask-gate wording (`_local_actions.py`, `code="tool_denied"`), not an
+  opencode or gateway error. The transport was clean: all 19 `usageHistory` rows `ok`, the 20
+  opencode tool parts `completed`, the prepared PNG written. Vibe runs the session in mode
+  `ask`; every gated call prompts our decider (`decidePermission` in `vibe-cli.js`), which
+  approves only an allow option whose label names the connector (`mcp_r9.`) and otherwise
+  answers the reject option. A model that steps outside `tools.mcp_r9.*` into a Vibe builtin
+  (`bash`, file write) therefore gets `tool_denied` by design. Identical text comes from the
+  orphaned-session path (no attached turn → `cancelled` after a continuation/rebuild), which
+  is why the decider now logs `permission connector|non-connector turn=… call=… pick=…` and
+  the ACP client logs `permission orphaned session=…`; option names are never logged (they
+  can carry command text). A Windows run of the same adapter never hit it because the model
+  stayed on the connector for every step. `decidePermissionOutcome` is exported and unit
+  tested (9 cases in `vibe-mcp-connector.test.js`).
 - Vibe client robustness (0.5.142–0.5.146, staging only): the ACP harness on one
   `vibe-acp` child cross-feeds **concurrent** prompts between sessions — a session asked to
   call `probe_2/pb` executed the other session's `probe_1/pa` first (reproduced 4/4 with two

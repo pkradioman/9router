@@ -326,6 +326,27 @@ export function connectorLost({ hasTools, toolChoice, initSeen }) {
 }
 
 /**
+ * Answer one ACP permission request. Only an effect that names our connector
+ * may run; a Vibe builtin (shell/write/edit) is asked about on every turn
+ * because nothing confirms it belongs to the calling client. The harness
+ * reports the reject/cancelled outcome back to the model as tool_denied.
+ */
+export function decidePermissionOutcome(options) {
+  const list = Array.isArray(options) ? options : [];
+  const targetsOurConnector = list.some((o) => {
+    const label = `${o.optionId || ""} ${o.name || ""}`;
+    return /allow|approve|accept/i.test(label) && label.includes(`${MCP_GROUP}.`);
+  });
+  const pick = targetsOurConnector
+    ? list.find((o) => /allow_once|allow_always/.test(`${o.kind || ""} ${o.optionId || ""}`))
+    : list.find((o) => /reject|deny|decline|cancel/i.test(`${o.kind || ""} ${o.optionId || ""} ${o.name || ""}`));
+  return {
+    targetsOurConnector,
+    options: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" },
+  };
+}
+
+/**
  * The harness exposes `thinking` (off/low/medium/high/max) as a session
  * config option; sessions inherit it globally and a model change resets it.
  * High is the floor for gateway traffic, a client may ask for a level, and
@@ -588,6 +609,12 @@ export class VibeAcpClient {
   _handleAgentRequest(msg) {
     if (msg.method === "session/request_permission") {
       const turn = this.turnBySession.get(msg.params?.sessionId);
+      // No turn means the request outlived its turn (continuation or session
+      // rebuild). The harness reports the cancelled outcome as tool_denied too,
+      // so say which path did it.
+      if (!turn) {
+        this.log?.info?.("VIBE", `permission orphaned session=${msg.params?.sessionId || "?"} — answering cancelled`);
+      }
       const outcome = turn ? turn.decidePermission(msg.params) : { outcome: "cancelled" };
       this.child?.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { outcome } }) + "\n");
       return;
@@ -1051,18 +1078,15 @@ export class VibeCliExecutor extends BaseExecutor {
             }
           },
           decidePermission: (params) => {
-            const options = Array.isArray(params?.options) ? params.options : [];
-            // Vibe asks once per effect; the option names say what runs
-            // ("every mcp_r9.<tool> call"). Approve only our connector.
-            const targetsOurConnector = options.some((o) => {
-              const label = `${o.optionId || ""} ${o.name || ""}`;
-              return /allow|approve|accept/i.test(label) && label.includes(`${MCP_GROUP}.`);
-            });
-            const pick = targetsOurConnector
-              ? options.find((o) => /allow_once|allow_always/.test(`${o.kind || ""} ${o.optionId || ""}`))
-              : options.find((o) => /reject|deny|decline|cancel/i.test(`${o.kind || ""} ${o.optionId || ""} ${o.name || ""}`));
-            if (!pick) return { outcome: "cancelled" };
-            return { outcome: "selected", optionId: pick.optionId };
+            const { targetsOurConnector, options: outcome } = decidePermissionOutcome(params?.options);
+            // Kinds and ids only: option names can carry command text.
+            log?.info?.(
+              "VIBE",
+              `permission ${targetsOurConnector ? "connector" : "non-connector"} turn=${turn.id} ` +
+                `call=${params?.toolCall?.toolCallId || "?"} pick=${outcome.optionId || outcome.outcome} ` +
+                `options=[${(Array.isArray(params?.options) ? params.options : []).map((o) => `${o.kind || "?"}:${o.optionId || "?"}`).join(" ")}]`,
+            );
+            return outcome;
           },
           fail: (err) => finish(`vibe-acp: ${err.message}`),
         };
