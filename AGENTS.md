@@ -556,20 +556,26 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   Windows Credential Manager otherwise; the keyring is unreadable from an ssh (session 0)
   process, so authenticate in the user's session with `vibe --setup` (keyring) or set a
   user-level `MISTRAL_API_KEY` and restart the app.
-- Ubuntu x64 AppImage **0.5.149** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.149/`
-  (0.5.141 dir kept for rollback), with
-  `~/.local/share/applications/9router-linux.desktop` repointed (data
-  `~/.local/share/9router-linux-desktop`); relaunched 2026-12-09 via `gtk-launch` in the
-  GNOME/Wayland session. Artifact `9Router-0.5.149-x86_64.AppImage` (146,224,819 bytes,
-  sha256 `18b03300…`, commit 53a47aa0), built on `rerun-build` and hash-verified on the
-  host. Verified: route cache cleared for the new build, healthy, tray ready,
-  `/api/version` 0.5.149, `nexus/auto` 200 in 2.2s with a priced row (cost 0.001008,
-  saver v=1). Note: the desktop-entry repoint sed also rewrites `DATA_DIR` and
-  `StartupWMClass` (any `9router-[0-9.]*` match) — restore `…/share/9router-linux-desktop`
-  and `StartupWMClass=9router-app` after the sed.
+- Ubuntu x64 AppImage **0.5.150** live on `ubuntu-dell` in `~/.local/opt/9router-0.5.150/`
+  (0.5.149 kept for rollback), desktop entry rewritten explicitly (no sed), data
+  `~/.local/share/9router-linux-desktop`, relaunched 2026-12-09 via `gtk-launch` in the
+  GNOME/Wayland session. Artifact `9Router-0.5.150-x86_64.AppImage` (146,224,766 bytes,
+  sha256 `4a93e92d…`, commit eb3c13ed), built on `rerun-build`, hash-verified after copy out
+  and again on the host. Verified: BUILD_ID `VQwTjm4sM8UzQXt_4uqoV`, route cache cleared for
+  it, healthy, tray ready, `/api/version` 0.5.150, and one live tools-bearing
+  `vibe/deepseek-v4-1-flash-1017` request → 200 `tool_calls` that logged
+  `permission connector turn=… call=effect-… pick=allow_once options=[allow_once:… reject…]`
+  — the new attributing line works in the shipped bundle. Usage row priced (`priced:true`,
+  cost 0.0000951, components sum to total, saver v=1).
+- Ubuntu x64 AppImage **0.5.149** history: `~/.local/opt/9router-0.5.149/`, artifact
+  `9Router-0.5.149-x86_64.AppImage` (146,224,819 bytes,
+  sha256 `18b03300…`, commit 53a47aa0); its desktop-entry sed also rewrote `DATA_DIR` and
+  `StartupWMClass` (any `9router-[0-9.]*` match) and had to be repaired — 0.5.150 writes the
+  entry explicitly instead.
 - `boxd machine cp` needs an absolute Windows destination: `./file` silently hangs
-  (killed after minutes, no file anywhere); `C:/Users/…/Temp/file` completes in seconds.
-  Always verify sha256 after the copy.
+  (killed after minutes, no file anywhere); `C:/Users/…/Temp/file` works but is not quick —
+  a 146 MB AppImage took ~7 min with no progress output, so check the target file's size and
+  sha256 rather than assuming a quiet run means a stuck one.
 - Saver measurement so far: 28 instrumented rows, all caveman ON, RTK hit on 27 of them
   (~402 KB prompt bytes removed).
 - Pending, not started: caveman OFF cohort needs a comparable window before the Token Saver
