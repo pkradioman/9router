@@ -399,6 +399,15 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `debug config`) so a staging provider can be pointed at 127.0.0.1 without touching the
   global config; its first turn for background helpers (title generation) sends **no tools**
   (`tools=0`), so its non-connector permission refusals there are correct, not drift.
+- Vibe cross-process continuation (0.5.152 staging): the hard case is a client that exits and
+  resumes in a **new process** (`opencode run` then `opencode run -c`), so the session is
+  reopened and the continuation path has to re-bind the original MCP token. Two phases on
+  staging 0.5.152 (`aI6XiBlG-PdwCYA0B7y65`): phase 1 created `ledger.md` with 5 lines/total
+  139.00; phase 2 in a fresh process appended `snack | 12.00` and rewrote `Total: 151.00`
+  (exact). Log: every continuation turn logged `mcp continuation rebind … (session token)`
+  with a stable `toolsFp=59947e`, 0 rebuilds / 0 404s / 0 idle deliveries / 0 non-connector
+  permissions, all 4 connector `tools/call` (`shell`→`write`/`edit`/`read`) allowed, 5 usage
+  rows priced with `saver.v=1` and components summing to cost.
 - Vibe stream keepalive (0.5.148): a silent thinking turn used to send zero client bytes and
   could outlive client idle timeouts. The executor now emits `{role:"assistant"}` delta frames
   every 15 s (`VIBE_KEEPALIVE_MS` to observe) while a `stream:true` turn is unfinished;
