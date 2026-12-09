@@ -226,6 +226,19 @@ export function isPrefixOf(storedJson, messages) {
 
 const mcpState = { server: null, port: 0, turns: new Map() };
 
+/**
+ * The harness keeps the MCP URL (with the token it was registered under) for
+ * the session's whole life. A continuation therefore has to rebind that
+ * original token to the current turn: registering only the new token leaves
+ * the harness's URL pointing at a deleted entry and every tool call 404s.
+ */
+export function bindTurnToken(turns, { newToken, sessionToken, turn }) {
+  const token = sessionToken || newToken;
+  if (token !== newToken) turns.delete(newToken);
+  turns.set(token, turn);
+  return token;
+}
+
 function mcpReply(res, msg, result) {
   if (msg.id === undefined) {
     res.writeHead(202, { "mcp-session-id": "9router" });
@@ -880,7 +893,11 @@ export class VibeCliExecutor extends BaseExecutor {
             sessEntry = existing;
             // The harness still holds the MCP URL of the session's first turn;
             // route that token to this turn and treat these messages as seen.
-            activeToken = existing.mcpToken || token;
+            activeToken = bindTurnToken(mcpState.turns, {
+              newToken: token,
+              sessionToken: existing.mcpToken,
+              turn,
+            });
             promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
             promptText = withJsonInstruction(promptText);
             existing.messagesJson = identityJson;
