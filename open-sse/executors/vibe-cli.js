@@ -779,7 +779,10 @@ export class VibeCliExecutor extends BaseExecutor {
           }
           pendingCalls.length = 0;
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-          mcpState.turns.delete(activeToken);
+          // A retried turn may hold both the per-request and the session token.
+          for (const [tok, boundTurn] of mcpState.turns) {
+            if (boundTurn === turn) mcpState.turns.delete(tok);
+          }
           if (sessionId) {
             acp.detachTurn(sessionId, turn);
             if (!keepSession) acp.dropSession(sessionId);
