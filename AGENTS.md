@@ -354,9 +354,30 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.146**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Windows production still runs **0.5.141**; 0.5.142–0.5.146 are staging-verified, pending
+- Source version **0.5.147**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+  Windows production still runs **0.5.141**; 0.5.142–0.5.147 are staging-verified, pending
   promotion.
+- Mandatory thinking floor (0.5.147, staging): every Vibe session is opened at `thinking=high`
+  regardless of the client. The harness exposes `thinking` (off/low/medium/high/max) as a
+  session config option, inherited globally by new sessions, and a model change resets it, so
+  `_openSession` resolves the level (client `reasoning_effort`, else `high`), bounded by the
+  model's `_meta.thinking_levels`, and writes it after the model write; `applyThinking` before
+  every prompt re-asserts the level because another conversation may have moved the shared
+  option. A client asking `reasoning_effort:"max"` gets max for its turn. Log lines:
+  `session <id> model=… thinking=<level>` on open, `thinking <level>` on each change.
+  Verified on 0.5.147 staging: default → `thinking=high` with no write; `reasoning_effort:max`
+  → `thinking max`; the next default turn auto-re-asserted `thinking high` while the drift
+  request was still queued; e2e suite 10/10; 93/93 unit tests (`vibe-thinking.test.js` 10).
+- Stress run on 0.5.147 staging (2026-12-09): opencode built a full-stack ledger from a
+  7 KB brief in one autonomous run (Node `node:http`+`node:sqlite` API with idempotency,
+  keyset pagination and monthly summary, UI, 16 Playwright tests) — 16/16 green in ~8 min,
+  38 turns, total cost $0.0132, all usage rows priced. Observations: the model misread
+  nothing, self-diagnosed one Playwright trap (string `data` is JSON-encoded, needs a
+  Buffer), and three continuation turns hit the known connector-init miss but self-healed
+  at attempt 1 (no 502). High-thinking tools turns on a 16k-token context showed TTFT up to
+  ~190 s — inside the 600 s turn timeout, but the slowest turns seen so far. opencode's
+  shell tool backgrounds commands after ~0.3 s, so long test runs come back as output files
+  the model must poll.
 - Vibe client robustness (0.5.142–0.5.146, staging only): the ACP harness on one
   `vibe-acp` child cross-feeds **concurrent** prompts between sessions — a session asked to
   call `probe_2/pb` executed the other session's `probe_1/pa` first (reproduced 4/4 with two
