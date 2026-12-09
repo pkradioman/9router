@@ -252,6 +252,11 @@ A task is finished only when all of these are true:
 - [ ] `npm run desktop:install:win` installed `dist-electron/9Router-<version>-setup.exe` and verified it
 - [ ] app relaunched and every row of the verification table below passes
 - [ ] staging instance stopped (20129 free, production untouched)
+- [ ] closing sweep before reporting done: every dev/test process this task started is stopped
+      (20127/20129 free), the sandbox VM is stopped unless a run still needs it, any agent-run
+      output is exported (patch + notes) into a kept location or deleted if worthless, and
+      `git status` is clean — build leftovers that cannot be deleted (locked handles) go to
+      `.git/info/exclude` and are reported, never left as untracked
 - [ ] version tagged `fork-v<version>` + pushed
 - [ ] `AGENTS.md` → Current state reflects the new version and what is still pending
 
