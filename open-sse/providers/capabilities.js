@@ -254,6 +254,12 @@ const CODEX_EXTENDED_CAPS = { ...CODEX_GPT_56_DEFAULT_CAPS, contextWindow: 87200
 // the generic pattern rather than merging with it.
 const DEVIN_CLI_GPT_CAPS = { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 128000 };
 
+const VIBE_MODEL_CAPABILITIES = {
+  "deepseek-v4-1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 384000 },
+  "zai-glm-5-3":              { vision: true, reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, contextWindow: 1000000, maxOutput: 131072 },
+  "zai-glm-5-3-flash":        { vision: true, reasoning: true, thinkingFormat: "zai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 131072 },
+};
+
 /**
  * Provider-specific capability overrides. Keyed by provider alias/id.
  */
@@ -264,6 +270,16 @@ export const PROVIDER_CAPABILITIES = {
     "mistral-large-4": { vision: true, contextWindow: 1048576 },
     "mistral-large-4-0": { vision: true, contextWindow: 1048576 },
   },
+  // Mistral Vibe (plan) routes through the local ACP harness, which carries
+  // images (ImageContentBlock; png/jpeg/gif/webp only) — no pdf/video/audio.
+  // The registry ids are Mistral's internal aliases, so none match
+  // MODEL_CAPABILITIES and the *deepseek*/*glm* patterns reported vision:false;
+  // modality.js then swapped every image for a placeholder before the executor
+  // could attach it. Fields mirror each model's canonical entry. Registered
+  // under both the registry id and its alias: chatCore resolves the route to
+  // "vibe-cli", while other call sites may pass the "vibe" alias.
+  "vibe-cli": VIBE_MODEL_CAPABILITIES,
+  "vibe": VIBE_MODEL_CAPABILITIES,
   // NVIDIA NIM is OpenAI-compatible → rejects MiniMax/GLM native `thinking` field.
   // Force openai reasoning_effort format for its reasoning models. #issue
   "nvidia": {

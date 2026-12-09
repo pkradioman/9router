@@ -354,9 +354,31 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.147**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Windows production still runs **0.5.141**; 0.5.142–0.5.147 are staging-verified, pending
+- Source version **0.5.149**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+  Windows production still runs **0.5.141**; 0.5.142–0.5.149 are staging-verified, pending
   promotion.
+- Vibe stream keepalive (0.5.148): a silent thinking turn used to send zero client bytes and
+  could outlive client idle timeouts. The executor now emits `{role:"assistant"}` delta frames
+  every 15 s (`VIBE_KEEPALIVE_MS` to observe) while a `stream:true` turn is unfinished;
+  `hasValuableContent` forwards role deltas, Claude-format clients already guard
+  `message_start` against repeats, and no content/usage is polluted. Verified on dev 0.5.148:
+  frames at 3.56/5.55/7.55/9.55 s during silence, content at 10.70 s, then `[DONE]`; the same
+  frames reset the 360 s stream-stall watchdog (a live turn is bounded by the 600 s turn
+  timeout instead).
+- Vibe image input (0.5.148–0.5.149): base64 data-URI images ride the ACP prompt as
+  `ImageContentBlock` (`{type:"data", mimeType}` per the harness schema; max 8, newest kept,
+  png/jpeg/gif/webp — the harness whitelist; oversize falls to the harness's own error). The
+  executor logs `attaching N image(s) (fresh session|continuation)`, digests image bytes into
+  the conversation key, and a non-data URL fails closed with 502
+  `vibe-cli: image_url must be a base64 data URI`. Path 0.5.149 adds the missing capability
+  entry: the four Vibe registry ids are Mistral's internal aliases
+  (`deepseek-v4-1-flash-1017`, `zai-glm-5-3[-flash]`), so they fell through to text-only
+  `*deepseek*`/`*glm*` patterns and `modality.js` replaced every image with
+  `[image omitted: model has no vision support]` before the executor ran. `PROVIDER_CAPABILITIES`
+  now carries `vibe-cli` + `vibe` overrides (chatCore resolves the id, other sites may pass the
+  alias). Verified on dev 0.5.149 over a staging-data snapshot: `attaching 1 image(s)`, the
+  model read a 1×1 PNG ("Orange."), URL probe → 502 with the explicit message; 67/67 vibe
+  unit tests.
 - Mandatory thinking floor (0.5.147, staging): every Vibe session is opened at `thinking=high`
   regardless of the client. The harness exposes `thinking` (off/low/medium/high/max) as a
   session config option, inherited globally by new sessions, and a model change resets it, so

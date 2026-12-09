@@ -321,6 +321,29 @@ describe("OpenCode Free ids newer than the capability tables", () => {
     expect(caps.reasoning).toBe(true);
   });
 
+  it("reports the Vibe (plan) registry ids as vision-capable", () => {
+    // Mistral's internal aliases; without the provider override they fell through
+    // to *deepseek* / *glm* patterns (vision:false) and modality.js stripped images.
+    for (const provider of ["vibe-cli", "vibe"]) {
+      for (const id of ["deepseek-v4-1-flash-1017", "zai-glm-5-3", "zai-glm-5-3-flash", "mistral-large-4-0"]) {
+        expect(getCapabilitiesForModel(provider, id).vision, `${provider}/${id}`).toBe(true);
+        expect(getCapabilitiesForModel(provider, id).pdf, `${provider}/${id}`).toBe(false);
+        expect(getCapabilitiesForModel(provider, id).audioInput, `${provider}/${id}`).toBe(false);
+      }
+    }
+    expect(getCapabilitiesForModel("vibe", "deepseek-v4-1-flash-1017")).toMatchObject({
+      reasoning: true,
+      thinkingFormat: "deepseek",
+      contextWindow: 1000000,
+      maxOutput: 384000,
+    });
+    expect(getCapabilitiesForModel("vibe", "zai-glm-5-3")).toMatchObject({
+      reasoning: true,
+      thinkingFormat: "zai",
+      contextWindow: 1000000,
+    });
+  });
+
   it("keeps per-id modalities and limits instead of a generic floor", () => {
     // text-only, small context — a shared pattern rule would overstate both.
     expect(getCapabilitiesForModel(undefined, "big-pickle")).toMatchObject({
