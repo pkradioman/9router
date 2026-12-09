@@ -354,7 +354,26 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.141**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+- Source version **0.5.146**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+  Windows production still runs **0.5.141**; 0.5.142–0.5.146 are staging-verified, pending
+  promotion.
+- Vibe client robustness (0.5.142–0.5.146, staging only): the ACP harness on one
+  `vibe-acp` child cross-feeds **concurrent** prompts between sessions — a session asked to
+  call `probe_2/pb` executed the other session's `probe_1/pa` first (reproduced 4/4 with two
+  simultaneous tools sessions; staggered +3 s passed). All turn-creating RPCs
+  (`session/new`, `session/prompt`) are now serialized (`_serializeTurn` in
+  `open-sse/executors/vibe-cli.js`); conversations queue, which is fine because quota is per
+  account and a child per conversation costs ~440 MB. Also shipped: continuation re-binds
+  the session's original MCP token (`bindTurnToken`); a tools turn whose connector never got
+  an MCP `initialize` holds its text and retries (fresh session → child restart → loud 502
+  after 3) via `connectorLost`; per-turn `turn <id> start tools=N` and
+  `tools/call name=… turn=…` log lines. Evidence on 0.5.146 staging: e2e suite 10/10
+  (race, pair ×4, pairslow, nocal, none, multi, abort, text), two concurrent real
+  `opencode` clients stayed isolated (alpha/beta/gamma vs delta/epsilon/zeta), cold
+  multi-tool task wrote a correct `summary.md`, `-c` continuation recalled the right files,
+  four continuation connector misses self-healed at attempt 1 with no 502, usage rows priced
+  (`meta.saver.v=1`, components excluding the explicit `total` sum to cost), 84/84 unit
+  tests.
 - Windows production runs **0.5.141** (installed 2026-12-09, tagged `fork-v0.5.141`); data dir
   `%APPDATA%\9router`. Install verified: route cache cleared for the new build, healthy,
   tray ready, and a real `vibe/deepseek-v4-1-flash-1017` request returned 200 with a priced
