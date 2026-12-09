@@ -1,0 +1,278 @@
+diff --git a/tests/acp/test_session.py b/tests/acp/test_session.py
+index 85ed91a0..8e4d2988 100644
+--- a/tests/acp/test_session.py
++++ b/tests/acp/test_session.py
+@@ -15,6 +15,7 @@ from vibe.app_server.session import AppServerSession
+ def _make_session(*, turn_active: bool = False) -> AcpSession:
+     app_server = MagicMock(spec=AppServerSession)
+     app_server.turn_active = turn_active
++    app_server.cancel_waiting_turn = MagicMock(return_value=False)
+     app_server.interrupt = AsyncMock()
+     app_server.close = AsyncMock()
+     return AcpSession(
+diff --git a/vibe/acp/agent.py b/vibe/acp/agent.py
+index 905ebd66..f6695047 100644
+--- a/vibe/acp/agent.py
++++ b/vibe/acp/agent.py
+@@ -208,6 +208,7 @@ from vibe.app_server.session import (
+     _INTERRUPT_ON_CANCEL_TIMEOUT_SECONDS,
+     AppServerSession,
+     AppServerTurnError,
++    TurnWaitCancelled,
+ )
+ from vibe.core.utils.signals import waking_loop_on_signals
+ from vibe.observability.logging import logger
+@@ -1094,26 +1095,31 @@ class VibeAcpAgent(UnsupportedAgentMethods):
+                 )
+ 
+         async def run_turn() -> None:
+-            async with aclosing(start_turn()) as events:
+-                async for event in events:
+-                    await self._forward_event(
+-                        session,
+-                        event,
+-                        omit_user_message_id=None if echo_prompt else message_id,
+-                    )
++            async with session.admit_prompt():
++                async with aclosing(start_turn()) as events:
++                    async for event in events:
++                        await self._forward_event(
++                            session,
++                            event,
++                            omit_user_message_id=None if echo_prompt else message_id,
++                        )
+ 
+         usage_at_start = session.app_server.resources.runtime.stats.token_usage
+         try:
+             await run_turn()
+-        except asyncio.CancelledError:
+-            if self._client_connection_closed():
++        except (asyncio.CancelledError, TurnWaitCancelled) as exc:
++            if (
++                isinstance(exc, asyncio.CancelledError)
++                and self._client_connection_closed()
++            ):
+                 # Connection teardown: the client is gone and the sender is
+                 # closed, so neither a usage update nor a response would get
+                 # out — re-raise so shutdown is not held up.
+                 raise
+             self._send_usage_update(session)
+-            # Turn-level cancel: the client still waits for the prompt request
+-            # to settle, so the "cancelled" response must be delivered.
++            # Turn-level cancel, or one that ended this prompt's wait for a
++            # Turn it did not start: the client still waits for the prompt
++            # request to settle, so the "cancelled" response must be delivered.
+             return PromptResponse(
+                 stop_reason="cancelled", usage=self._usage(session, usage_at_start)
+             )
+diff --git a/vibe/acp/session.py b/vibe/acp/session.py
+index db6f0891..009d4fca 100644
+--- a/vibe/acp/session.py
++++ b/vibe/acp/session.py
+@@ -1,7 +1,8 @@
+ from __future__ import annotations
+ 
+ import asyncio
+-from collections.abc import Coroutine
++from collections.abc import AsyncIterator, Coroutine
++from contextlib import asynccontextmanager
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -28,6 +29,9 @@ class AcpSession:
+         self._closed = False
+         self._close_lock = asyncio.Lock()
+         self._tasks: set[asyncio.Task[None]] = set()
++        # One prompt at a time, in the order they arrived: each Turn waits for
++        # the one in front of it.
++        self._prompt_lock = asyncio.Lock()
+ 
+     def spawn(self, coroutine: Coroutine[Any, Any, None]) -> asyncio.Task[None] | None:
+         if not self._accepting_tasks:
+@@ -38,7 +42,26 @@ class AcpSession:
+         task.add_done_callback(self._task_finished)
+         return task
+ 
++    @asynccontextmanager
++    async def admit_prompt(self) -> AsyncIterator[None]:
++        """Hold this Session's prompt slot, in the order prompts arrived.
++
++        The app server waits out a Turn this client did not start, such as a
++        scheduled loop's; this keeps the prompts behind it in their own order.
++        """
++        async with self._prompt_lock:
++            yield
++
++    @property
++    def prompt_waiting(self) -> bool:
++        """A prompt waits for a Turn this client did not start."""
++        return self.app_server.waiting_for_turn
++
+     async def cancel_prompt(self) -> None:
++        if self.app_server.cancel_waiting_turn():
++            # A prompt waited for a Turn it did not start: cancel that wait and
++            # leave the running Turn alone.
++            return
+         if not self.app_server.turn_active:
+             return
+         await self.app_server.interrupt()
+diff --git a/vibe/app_server/session.py b/vibe/app_server/session.py
+index 29f84b73..1e49a9e7 100644
+--- a/vibe/app_server/session.py
++++ b/vibe/app_server/session.py
+@@ -45,6 +45,7 @@ from vibe.app_server.models import (
+     PublicHistoryEntry,
+     PublicQueuedTurn,
+     PublicSessionState,
++    PublicTurn,
+     PublicTurnQueue,
+     PublicTurnStatus,
+     ResourceContentBlock,
+@@ -150,6 +151,10 @@ _INTERRUPT_ON_CANCEL_TIMEOUT_SECONDS = 5.0
+ # `interrupt()` waits this long for it to surface instead of dropping the cancel.
+ _INTERRUPT_WAIT_FOR_TURN_START_SECONDS = 30.0
+ 
++# A Turn this client did not start, such as a scheduled loop's, ends when it
++# ends; a waiting Turn checks often enough to start right after it.
++_TURN_WAIT_POLL_SECONDS = 0.05
++
+ 
+ class AppServerTurnError(RuntimeError):
+     def __init__(self, error: PublicError | None) -> None:
+@@ -157,6 +162,21 @@ class AppServerTurnError(RuntimeError):
+         super().__init__(self.error.message)
+ 
+ 
++class TurnWaitCancelled(RuntimeError):
++    """A Turn waiting for another one to end was cancelled by its client."""
++
++
++def _is_turn_start_conflict(exc: AppServerResponseError) -> bool:
++    """Whether the app server refused a Turn start because one already runs."""
++    if exc.error.code is not ProtocolErrorCode.CONFLICT:
++        return False
++    data = exc.error.data
++    harness_code = data.get("harnessCode") if isinstance(data, dict) else None
++    return harness_code in {"turn_conflict", "session_busy"} or (
++        exc.error.message.startswith("A turn is already running")
++    )
++
++
+ @dataclass(frozen=True, slots=True)
+ class SessionExitSummary:
+     session_id: str | None
+@@ -194,6 +214,10 @@ class AppServerSession:  # noqa: PLR0904
+         self._starting_turn = False
+         self._turn_started = asyncio.Event()
+         self._turn_started.set()
++        # Turns waiting for one this client did not start, and the cancel that
++        # ends their wait.
++        self._turn_waiters = 0
++        self._cancel_turn_wait = asyncio.Event()
+         self._callback_sessions: dict[str, str] = {}
+         self._events: asyncio.Queue[_QueuedEvent] = asyncio.Queue(
+             maxsize=_EVENT_QUEUE_MAX_SIZE
+@@ -384,32 +408,83 @@ class AppServerSession:  # noqa: PLR0904
+             TurnRetryResponse,
+         )
+ 
++    async def _wait_for_other_turn(self) -> None:
++        """Wait out a Turn this client did not start, such as a loop's.
++
++        A scheduled loop opens its Turn without the client asking, so a Turn
++        that arrives meanwhile waits for it instead of being refused: ACP's
++        prompt-turn lifecycle expects the response to end its own Turn.
++        Raises TurnWaitCancelled when cancel_waiting_turn asks.
++        """
++        if not self.turn_active:
++            return
++        self._cancel_turn_wait.clear()
++        self._turn_waiters += 1
++        try:
++            while self.turn_active:
++                if self._cancel_turn_wait.is_set():
++                    raise TurnWaitCancelled
++                await asyncio.sleep(_TURN_WAIT_POLL_SECONDS)
++        finally:
++            self._turn_waiters -= 1
++            if self._turn_waiters == 0:
++                self._cancel_turn_wait.clear()
++
++    @property
++    def waiting_for_turn(self) -> bool:
++        """Whether a Turn waits for another this client did not start."""
++        return self._turn_waiters > 0
++
++    def cancel_waiting_turn(self) -> bool:
++        """End the wait of the Turns queued behind another; whether any waited."""
++        if self._turn_waiters == 0:
++            return False
++        self._cancel_turn_wait.set()
++        return True
++
++    async def _open_turn(
++        self,
++        method: str,
++        params: TurnStartParams | TurnRetryParams,
++        response_model: type[TurnStartResponse] | type[TurnRetryResponse],
++    ) -> PublicTurn:
++        """Start the Turn once none runs, waiting out one that started first."""
++        while True:
++            await self._wait_for_other_turn()
++            # Mark the turn as starting before the prologue, so a cancel
++            # arriving during attach waits for the turn to surface (see
++            # interrupt()).
++            self._starting_turn = True
++            self._turn_started.clear()
++            try:
++                client = await self._ensure_attached()
++                request = asyncio.ensure_future(client.request(method, params))
++                try:
++                    raw = await asyncio.shield(request)
++                except asyncio.CancelledError:
++                    await self._interrupt_abandoned_turn(request, response_model)
++                    raise
++                except AppServerResponseError as exc:
++                    if not _is_turn_start_conflict(exc):
++                        raise
++                    # A Turn this client could not see started first: wait for
++                    # it, then start again.
++                    continue
++                turn = validate_wire(response_model, raw).turn
++                self._state.projection.begin_turn(turn)
++                self._consumed_turn_id = turn.id
++                return turn
++            finally:
++                self._starting_turn = False
++                self._turn_started.set()
++
+     async def _run_turn(
+         self,
+         method: str,
+         params: TurnStartParams | TurnRetryParams,
+         response_model: type[TurnStartResponse] | type[TurnRetryResponse],
+     ) -> AsyncGenerator[AppServerEvent]:
+-        if self.turn_active:
+-            raise RuntimeError("A turn is already running")
+-        # Mark the turn as starting before the prologue, so a cancel arriving
+-        # during attach waits for the turn to surface (see interrupt()).
+-        self._starting_turn = True
+-        self._turn_started.clear()
+-        try:
+-            client = await self._ensure_attached()
+-            request = asyncio.ensure_future(client.request(method, params))
+-            try:
+-                raw = await asyncio.shield(request)
+-            except asyncio.CancelledError:
+-                await self._interrupt_abandoned_turn(request, response_model)
+-                raise
+-            turn = validate_wire(response_model, raw).turn
+-            self._state.projection.begin_turn(turn)
+-            self._consumed_turn_id = turn.id
+-        finally:
+-            self._starting_turn = False
+-            self._turn_started.set()
++        turn = await self._open_turn(method, params, response_model)
+         try:
+             while True:
+                 item = await self._events.get()
