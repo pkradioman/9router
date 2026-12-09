@@ -27,7 +27,7 @@ describe("VibeAcpClient.prompt serialization", () => {
     expect(sent).toEqual(["one", "two"]);
   });
 
-  it("keeps different sessions independent", async () => {
+  it("queues turns across sessions too (one child cross-feeds concurrent prompts)", async () => {
     const client = new VibeAcpClient();
     const sent = [];
     let releaseFirst;
@@ -40,10 +40,11 @@ describe("VibeAcpClient.prompt serialization", () => {
     const a = client.prompt("s1", "one", {});
     const b = client.prompt("s2", "two", {});
     await new Promise((r) => setTimeout(r, 20));
-    expect(sent).toEqual(["s1", "s2"]);
+    expect(sent).toEqual(["s1"]);
 
     releaseFirst({});
     await a;
     await b;
+    expect(sent).toEqual(["s1", "s2"]);
   });
 });
