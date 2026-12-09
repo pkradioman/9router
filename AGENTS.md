@@ -359,9 +359,33 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.149**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Windows production runs **0.5.149** (installed 2026-12-09, tagged `fork-v0.5.149`); the
-  0.5.142–0.5.148 work shipped with it. Ubuntu (`ubuntu-dell`) runs the same version.
+- Source version **0.5.151**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+  Windows production runs **0.5.150** (tagged `fork-v0.5.150`); Ubuntu (`ubuntu-dell`) also
+  runs **0.5.150**. 0.5.151 is built and staging-verified, **awaiting the owner's go-ahead**
+  for the production install. The 0.5.142–0.5.149 work shipped with earlier builds.
+- Vibe connector loss on continuations (0.5.151, staging-verified, not yet in production):
+  two defects made Vibe turns flaky. (1) `connectorLost()` treated "no MCP `initialize` this
+  turn" as proof of loss, but the harness connects the MCP server only when a turn needs it —
+  probe 8 measured fresh plain-text turns connecting 1/3 while answering correctly — so the
+  executor dropped valid answers and rebuilt the session (A/B on a three-turn scenario: old
+  code rebuilt on the text turn, new code did not). Loss is now declared only on a positive
+  signal: the model ran a Vibe builtin (non-`other` `tool_call`, e.g. shell=execute, or a
+  non-connector permission request) **without** ever touching the connector. (2) `finish()`
+  deleted the ACP session's MCP token, but the session outlives the turn and the harness
+  dials that URL again in the background; each 404 costs a failed discovery plus a 30 s–10 min
+  process-wide backoff (emulated: six 404s, `mcp_http_error` on the next write). The session
+  token now keeps an **idle stub** — same tool list (cache fingerprint unchanged), no
+  delivery, permission requests refused — cleared on session eviction and child stop (probe 9:
+  0 404s, next tool turn still reached the connector). Continuations also restate the
+  connector contract without the schemas (`buildConnectorReminder`) so the rules do not drift
+  out of a long conversation; empirically every `tool_call` in a normal connector turn is
+  `kind:"other"` (including the harness's own "Searching for relevant tools"), so the new
+  signal cannot false-trigger. Verified end-to-end on staging 0.5.151 (BUILD_ID
+  `T1ud1zBUH6YQfOvfY1aCQ`) through the real gateway: T1 `write` relayed, T2 answered "4" with
+  **0 rebuilds**, T3 `write` relayed, **0 404s**; usage rows `vibe-cli` priced with
+  `meta.saver.v=1` and components (excluding the explicit `total`) summing to cost; 32/32 vibe
+  unit tests. Probe scripts under `.tmp/vibe-probe/` (gitignored): `exec-e2e.mjs` (executor,
+  A/B vs `vibe-cli-old.js`), `staging-e2e.mjs` (gateway), `probe8/9`.
 - Vibe stream keepalive (0.5.148): a silent thinking turn used to send zero client bytes and
   could outlive client idle timeouts. The executor now emits `{role:"assistant"}` delta frames
   every 15 s (`VIBE_KEEPALIVE_MS` to observe) while a `stream:true` turn is unfinished;
