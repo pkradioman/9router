@@ -349,7 +349,7 @@ export class VibeAcpClient {
     this.pending = new Map();
     this.sessions = new Map();
     this.turnBySession = new Map();
-    this.promptBySession = new Map();
+    this.turnChain = Promise.resolve();
     this.modelWriteChain = Promise.resolve();
     this.idleStopMs = ACP_IDLE_STOP_MS;
     this.idleSweepMs = IDLE_SWEEP_INTERVAL_MS;
@@ -452,7 +452,6 @@ export class VibeAcpClient {
     this.ready = null;
     this.sessions.clear();
     this.turnBySession.clear();
-    this.promptBySession.clear();
     this._clearIdleTimer();
     try {
       child.kill();
@@ -542,7 +541,24 @@ export class VibeAcpClient {
     return run;
   }
 
-  async openSession({ cwd, mcpUrl, model, turn }) {
+  /**
+   * One turn-creating RPC (session/new or session/prompt) at a time. With two
+   * prompts in flight the harness cross-feeds them between sessions on the
+   * same child: a session asked for tool X has executed another session's
+   * instruction. A child per conversation is not an option (≈440 MB each),
+   * so conversations queue; upstream quota is per account anyway.
+   */
+  _serializeTurn(fn) {
+    const run = this.turnChain.then(fn, fn);
+    this.turnChain = run.catch(() => {});
+    return run;
+  }
+
+  async openSession(args) {
+    return this._serializeTurn(() => this._openSession(args));
+  }
+
+  async _openSession({ cwd, mcpUrl, model, turn }) {
     const result = await this._rpc("session/new", {
       cwd,
       mcpServers: mcpUrl ? [{ type: "http", name: MCP_SERVER_NAME, url: mcpUrl, headers: [] }] : [],
@@ -586,27 +602,13 @@ export class VibeAcpClient {
   }
 
   async prompt(sessionId, text, turn) {
-    // A tool-call turn finishes as soon as the call is captured, while its own
-    // prompt RPC is still unwinding from the cancel. Sending the next prompt
-    // into that window makes the harness reject it as busy, so serialize per
-    // session (bounded: a cancel the harness never answers must not hang us).
-    const prev = this.promptBySession.get(sessionId);
-    const run = (async () => {
-      if (prev) {
-        await Promise.race([prev.catch(() => {}), new Promise((r) => setTimeout(r, 60_000).unref?.())]);
-      }
+    return this._serializeTurn(() => {
       this.attachTurn(sessionId, turn);
       return this._rpc("session/prompt", {
         sessionId,
         prompt: [{ type: "text", text }],
       }, TURN_TIMEOUT_MS);
-    })();
-    this.promptBySession.set(sessionId, run);
-    try {
-      return await run;
-    } finally {
-      if (this.promptBySession.get(sessionId) === run) this.promptBySession.delete(sessionId);
-    }
+    });
   }
 
   cancel(sessionId) {
