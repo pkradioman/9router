@@ -43,6 +43,22 @@ const MCP_GROUP = `mcp_${MCP_SERVER_NAME}`;
 const INIT_TIMEOUT_MS = 60_000;
 const TURN_TIMEOUT_MS = 600_000;
 const MAX_SESSIONS = 32;
+// A thinking turn can stay silent on the wire for minutes (p99 245 s observed
+// on a real agent workload). Client HTTP stacks and proxies drop an idle SSE
+// connection, and the outer 360 s stall watchdog cannot tell a live thinking
+// turn from a dead upstream. A cheap role-only frame keeps the wire active and
+// resets the stall timer; it carries no content and never touches usage.
+const KEEPALIVE_MS = Number(process.env.VIBE_KEEPALIVE_MS) || 15_000;
+// Must carry `role` (or another valuable field): the passthrough normalizer
+// drops empty deltas and raw SSE comments before they reach the client.
+export const KEEPALIVE_DELTA = { role: "assistant" };
+
+/** Exported for tests: interval that emits a keepalive frame; returns stop(). */
+export function startKeepalive(emit, intervalMs = KEEPALIVE_MS) {
+  const timer = setInterval(emit, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
 // Windows does not return freed heap to the OS, so an idle child keeps its
 // high-water RSS (~150 MB base + ~7 MB/session). Stop it after this much
 // silence (no turn, no pending RPC) and respawn lazily on the next request.
@@ -78,6 +94,22 @@ export function resolveVibeBin() {
 
 // ─── Prompt building ─────────────────────────────────────────────────────────
 
+// ACP carries images as inline base64 blocks next to the text; the harness
+// rejects more than 8 per prompt and anything but these types.
+const MAX_PROMPT_IMAGES = 8;
+const IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+function parseImageDataUrl(p) {
+  const url = typeof p?.image_url === "string" ? p.image_url : p?.image_url?.url;
+  const match = /^data:([^;,]+);base64,(.+)$/s.exec(String(url || ""));
+  if (!match) return null;
+  return { mime: match[1].toLowerCase(), data: match[2] };
+}
+
+function imageDigest(data) {
+  return crypto.createHash("sha1").update(data).digest("hex").slice(0, 12);
+}
+
 function contentToText(m) {
   if (typeof m?.content === "string") return m.content;
   if (!Array.isArray(m?.content)) return "";
@@ -85,7 +117,13 @@ function contentToText(m) {
   for (const p of m.content) {
     if (!p || typeof p !== "object") continue;
     if (p.type === "text") text += String(p.text || "");
-    else if (p.type === "tool_use") {
+    // The harness receives images as attachments beside the joined text, so
+    // leave a positional marker. The digest keeps different images distinct in
+    // the conversation identity (same words + different picture = other chat).
+    else if (p.type === "image_url") {
+      const img = parseImageDataUrl(p);
+      text += `\n[Image ${img ? imageDigest(img.data) : "unparsed"} attached]\n`;
+    } else if (p.type === "tool_use") {
       text += `\n[Tool call ${p.name} id=${p.id}]\n${JSON.stringify(p.input ?? {})}\n`;
     } else if (p.type === "tool_result") {
       const c = typeof p.content === "string" ? p.content : JSON.stringify(p.content ?? "");
@@ -93,6 +131,33 @@ function contentToText(m) {
     }
   }
   return text;
+}
+
+/**
+ * OpenAI `image_url` parts → ACP image blocks. Only base64 data URIs are
+ * accepted: ACP needs inline bytes, and fetching user-supplied URLs from the
+ * gateway would turn the provider into an SSRF proxy. Bad input fails loudly
+ * here instead of answering as if no image had been attached.
+ */
+export function collectImageBlocks(messages, { max = MAX_PROMPT_IMAGES } = {}) {
+  const blocks = [];
+  for (const m of messages) {
+    if (!Array.isArray(m?.content)) continue;
+    for (const p of m.content) {
+      if (!p || typeof p !== "object" || p.type !== "image_url") continue;
+      const img = parseImageDataUrl(p);
+      if (!img) {
+        throw new Error("vibe-cli: image_url must be a base64 data URI; remote image URLs are not supported");
+      }
+      if (!IMAGE_MIME.has(img.mime)) {
+        throw new Error(`vibe-cli: unsupported image type ${img.mime} (allowed: png, jpeg, gif, webp)`);
+      }
+      blocks.push({ type: "image", data: img.data, mimeType: img.mime });
+    }
+  }
+  // The harness rejects the whole turn past its cap; keep the newest images.
+  if (blocks.length > max) return blocks.slice(blocks.length - max);
+  return blocks;
 }
 
 /** One message → `[Role]` block. Assistant tool_calls become textual call blocks. */
@@ -187,11 +252,23 @@ function stripSaverSegments(text) {
 
 /** Same transcript, with saver-injected system segments removed (same length). */
 function identityMessages(messages) {
-  return messages.map((m) =>
-    m?.role === "system" && typeof m.content === "string"
+  return messages.map((m) => {
+    const base = m?.role === "system" && typeof m.content === "string"
       ? { ...m, content: stripSaverSegments(m.content) }
-      : m
-  );
+      : m;
+    if (!Array.isArray(base?.content) || !base.content.some((p) => p?.type === "image_url")) return base;
+    // Keep image identity (digest) but not the payload: sessions hold this
+    // transcript in memory, and base64 images would pin megabytes per session.
+    return {
+      ...base,
+      content: base.content.map((p) => {
+        if (p?.type !== "image_url") return p;
+        const img = parseImageDataUrl(p);
+        if (!img) return { type: "text", text: "[Image unparsed]" };
+        return { type: "image_url", image_url: { url: `data:${img.mime};base64#${imageDigest(img.data)}` } };
+      }),
+    };
+  });
 }
 
 function textOfMessage(m) {
@@ -656,12 +733,12 @@ export class VibeAcpClient {
     if (this.turnBySession.get(sessionId) === turn) this.turnBySession.delete(sessionId);
   }
 
-  async prompt(sessionId, text, turn) {
+  async prompt(sessionId, text, turn, images = []) {
     return this._serializeTurn(() => {
       this.attachTurn(sessionId, turn);
       return this._rpc("session/prompt", {
         sessionId,
-        prompt: [{ type: "text", text }],
+        prompt: [{ type: "text", text }, ...images],
       }, TURN_TIMEOUT_MS);
     });
   }
@@ -775,6 +852,7 @@ export class VibeCliExecutor extends BaseExecutor {
         const created = Math.floor(Date.now() / 1000);
         let finished = false;
         let roleEmitted = false;
+        let stopKeepalive = null;
         let totalText = "";
         let usage = null;
         let sessionId = null;
@@ -861,6 +939,8 @@ export class VibeCliExecutor extends BaseExecutor {
         const finish = (error, finishReason = "stop") => {
           if (finished) return;
           finished = true;
+          stopKeepalive?.();
+          stopKeepalive = null;
           if (!error && !stopped && stopBuffer) {
             const rest = stopBuffer;
             stopBuffer = "";
@@ -910,6 +990,14 @@ export class VibeCliExecutor extends BaseExecutor {
         if (signal) {
           if (signal.aborted) onAbort();
           else signal.addEventListener("abort", onAbort);
+        }
+
+        // Streaming client, silent turn (queue wait, cold child, long thinking):
+        // hold the wire open with a content-free role frame.
+        if (stream === true) {
+          stopKeepalive = startKeepalive(() => {
+            if (!finished) emitChunk(KEEPALIVE_DELTA, null, null);
+          });
         }
 
         const flushCalls = () => {
@@ -982,12 +1070,15 @@ export class VibeCliExecutor extends BaseExecutor {
 
         // ── conversation: reuse the open ACP session, or flatten a new one ──
         let promptText = "";
+        let promptImages = [];
         let convKey = null;
 
         const openFresh = async ({ remember = true } = {}) => {
           const systemBlock = buildSystemBlock(tools);
           promptText = systemBlock ? `${systemBlock}\n\n${buildPromptText(messages)}` : buildPromptText(messages);
           promptText = withJsonInstruction(promptText);
+          promptImages = collectImageBlocks(messages);
+          if (promptImages.length) log?.info?.("VIBE", `attaching ${promptImages.length} image(s) (fresh session)`);
           // A continuation that failed may have dropped this turn's token from
           // the map (bindTurnToken deletes it); the new session/new connect must
           // find it again or the harness registers no connector at all.
@@ -1039,6 +1130,8 @@ export class VibeCliExecutor extends BaseExecutor {
             log?.info?.("VIBE", `mcp continuation rebind turn=${turn.id} token=${activeToken.slice(0, 6)}… (${existing.mcpToken ? "session token" : "per-request token"})`);
             promptText = buildDeltaPromptText(messages.slice(JSON.parse(existing.messagesJson).length)) || "(continue)";
             promptText = withJsonInstruction(promptText);
+            promptImages = collectImageBlocks(messages.slice(JSON.parse(existing.messagesJson).length));
+            if (promptImages.length) log?.info?.("VIBE", `attaching ${promptImages.length} image(s) (continuation)`);
             existing.messagesJson = identityJson;
           } else {
             // A shorter transcript (another client with the same opening) must not
@@ -1056,7 +1149,7 @@ export class VibeCliExecutor extends BaseExecutor {
               if (finished) return;
               // Another conversation may have moved the shared thinking option.
               await acp.applyThinking(sessionId, reasoningEffort);
-              const result = await acp.prompt(sessionId, promptText, turn);
+              const result = await acp.prompt(sessionId, promptText, turn, promptImages);
               usage = result?.usage || null;
               if (finished) return;
               if (pendingCalls.length) {
@@ -1111,7 +1204,7 @@ export class VibeCliExecutor extends BaseExecutor {
                   sessEntry = null;
                   await openFresh();
                   sessEntry.busy = true;
-                  const result = await acp.prompt(sessionId, promptText, turn);
+                  const result = await acp.prompt(sessionId, promptText, turn, promptImages);
                   usage = result?.usage || null;
                   if (!finished) {
                     openGate();
