@@ -1,3 +1,242 @@
+diff --git a/tests/acp/test_prompt_waits_for_active_turn.py b/tests/acp/test_prompt_waits_for_active_turn.py
+new file mode 100644
+index 00000000..c9821a98
+--- /dev/null
++++ b/tests/acp/test_prompt_waits_for_active_turn.py
+@@ -0,0 +1,233 @@
++"""A client prompt waits out a Turn the client did not start (#1780).
++
++A scheduled loop opens its own Turn, and the ACP client cannot see it coming.
++Driven through session/prompt against a real in-process app server over a
++stubbed provider, so the adapter, the runtime and the ACP bridge are the real
++ones.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from collections.abc import AsyncIterator, Callable
++from pathlib import Path
++from typing import Any, cast
++from unittest.mock import AsyncMock
++
++from acp.schema import TextContentBlock as AcpTextContentBlock
++import httpx
++import pytest
++import respx
++
++from tests.app_server.backend_contract.conftest import connect_backend_contract_host
++from tests.constants import (
++    CHAT_COMPLETIONS_PATH,
++    CONNECTORS_BOOTSTRAP_PATH,
++    MISTRAL_BASE_URL,
++)
++from tests.stubs.fake_client import FakeClient
++from tests.stubs.mistral_responses import mistral_sse_payload
++from vibe.acp.agent import VibeAcpAgent
++from vibe.acp.commands.registry import AcpCommandRegistry
++from vibe.acp.session import AcpSession
++from vibe.app_server._process_services import ProcessServices
++from vibe.app_server.models import PublicMessageEntry, TextContentBlock
++from vibe.app_server.protocol import ClientCapabilities, SessionOptions
++from vibe.app_server.session import AppServerSession
++
++pytestmark = pytest.mark.timeout(30)
++
++MESSAGE = "wait for the loop"
++
++
++class _GatedStream(httpx.AsyncByteStream):
++    """An answer that says nothing until the test lets the Turn end."""
++
++    def __init__(
++        self, payload: bytes, started: asyncio.Event, release: asyncio.Event
++    ) -> None:
++        self._payload = payload
++        self._started = started
++        self._release = release
++
++    async def __aiter__(self) -> AsyncIterator[bytes]:
++        self._started.set()
++        await self._release.wait()
++        yield self._payload
++
++
++def _answer(text: str) -> httpx.Response:
++    return httpx.Response(
++        200,
++        stream=httpx.ByteStream(mistral_sse_payload(text, tool_calls=None)),
++        headers={"Content-Type": "text/event-stream"},
++    )
++
++
++def _gated_answer(
++    text: str, started: asyncio.Event, release: asyncio.Event
++) -> httpx.Response:
++    return httpx.Response(
++        200,
++        stream=_GatedStream(
++            mistral_sse_payload(text, tool_calls=None), started, release
++        ),
++        headers={"Content-Type": "text/event-stream"},
++    )
++
++
++async def _until(condition: Callable[[], bool], *, timeout: float = 10) -> None:
++    async with asyncio.timeout(timeout):
++        while not condition():
++            await asyncio.sleep(0.01)
++
++
++async def _last_answer(session: AppServerSession) -> str:
++    entry = session.history[-1]
++    assert isinstance(entry, PublicMessageEntry)
++    block = entry.content[0]
++    assert isinstance(block, TextContentBlock)
++    return block.text
++
++
++async def _drain_a_turn(session: AppServerSession, text: str) -> None:
++    async for _event in session.act(text):
++        pass
++
++
++class _Agent:
++    """The ACP bridge over a real app-server Session."""
++
++    def __init__(self, session: AppServerSession) -> None:
++        self.session = AcpSession(
++            session_id=session.session_id,
++            app_server=session,
++            cwd=Path.cwd(),
++            commands=AcpCommandRegistry(),
++        )
++        self.agent = VibeAcpAgent()
++        self.client = FakeClient()
++        self.agent.on_connect(self.client)
++        self.client.on_connect(self.agent)
++        self.agent.sessions[session.session_id] = self.session
++        # Not what this test is about, and it would read the account.
++        cast(Any, self.agent)._ask_for_feedback = AsyncMock(return_value=False)
++
++    @property
++    def waiting(self) -> bool:
++        return self.session.prompt_waiting
++
++    async def prompt(self, text: str) -> Any:
++        block = AcpTextContentBlock(type="text", text=text)
++        return await self.agent.prompt(self.session.id, [block])
++
++
++async def _open(
++    process_services: ProcessServices, tmp_path: Path
++) -> tuple[Any, AppServerSession]:
++    connection = await connect_backend_contract_host(
++        session_options=SessionOptions(cwd=str(tmp_path)),
++        capabilities=ClientCapabilities(),
++        process_services=process_services,
++    )
++    session = await connection.host.open_session()
++    return connection, session
++
++
++@pytest.fixture
++def chat(respx_mock: respx.MockRouter) -> respx.Route:
++    respx_mock.get(f"{MISTRAL_BASE_URL}{CONNECTORS_BOOTSTRAP_PATH}").mock(
++        return_value=httpx.Response(200, json={"connectors": []})
++    )
++    return respx_mock.post(f"{MISTRAL_BASE_URL}{CHAT_COMPLETIONS_PATH}")
++
++
++@pytest.mark.asyncio
++async def test_prompt_waits_for_a_turn_it_did_not_start(
++    chat: respx.Route, process_services: ProcessServices, tmp_path: Path
++) -> None:
++    """*Prepare*: A loop's Turn runs. *Do*: session/prompt arrives.
++    *Assert*: It starts no Turn until that one ends, then answers end_turn.
++    """
++    started, release = asyncio.Event(), asyncio.Event()
++    chat.mock(side_effect=[_gated_answer("loop answer", started, release)])
++    connection, session = await _open(process_services, tmp_path)
++    acp = _Agent(session)
++    try:
++        loop_turn = asyncio.create_task(_drain_a_turn(session, "loop"))
++        await asyncio.wait_for(started.wait(), timeout=10)
++
++        prompt = asyncio.create_task(acp.prompt(MESSAGE))
++        await asyncio.sleep(0.2)
++        assert not prompt.done(), "the prompt was refused instead of waiting"
++        await _until(lambda: acp.waiting)
++        assert len(chat.calls) == 1
++
++        chat.mock(side_effect=[_answer("client answer")])
++        release.set()
++        await asyncio.wait_for(loop_turn, timeout=10)
++
++        response = await asyncio.wait_for(prompt, timeout=10)
++        assert response.stop_reason == "end_turn"
++        assert len(chat.calls) == 2
++    finally:
++        await session.close()
++        await connection.host.close()
++
++
++@pytest.mark.asyncio
++async def test_prompts_keep_their_order_behind_an_active_turn(
++    chat: respx.Route, process_services: ProcessServices, tmp_path: Path
++) -> None:
++    started, release = asyncio.Event(), asyncio.Event()
++    chat.mock(side_effect=[_gated_answer("loop answer", started, release)])
++    connection, session = await _open(process_services, tmp_path)
++    acp = _Agent(session)
++    try:
++        loop_turn = asyncio.create_task(_drain_a_turn(session, "loop"))
++        await asyncio.wait_for(started.wait(), timeout=10)
++
++        first = asyncio.create_task(acp.prompt("first"))
++        await _until(lambda: acp.waiting)
++        second = asyncio.create_task(acp.prompt("second"))
++
++        chat.mock(side_effect=[_answer("first answer"), _answer("second answer")])
++        release.set()
++        await asyncio.wait_for(loop_turn, timeout=10)
++
++        assert (await asyncio.wait_for(first, timeout=10)).stop_reason == "end_turn"
++        assert (await asyncio.wait_for(second, timeout=10)).stop_reason == "end_turn"
++        assert await _last_answer(session) == "second answer"
++    finally:
++        await session.close()
++        await connection.host.close()
++
++
++@pytest.mark.asyncio
++async def test_cancel_while_waiting_leaves_the_running_turn_alone(
++    chat: respx.Route, process_services: ProcessServices, tmp_path: Path
++) -> None:
++    started, release = asyncio.Event(), asyncio.Event()
++    chat.mock(side_effect=[_gated_answer("loop answer", started, release)])
++    connection, session = await _open(process_services, tmp_path)
++    acp = _Agent(session)
++    try:
++        loop_turn = asyncio.create_task(_drain_a_turn(session, "loop"))
++        await asyncio.wait_for(started.wait(), timeout=10)
++
++        prompt = asyncio.create_task(acp.prompt(MESSAGE))
++        await _until(lambda: acp.waiting)
++
++        await acp.agent.cancel(session.session_id)
++
++        response = await asyncio.wait_for(prompt, timeout=10)
++        assert response.stop_reason == "cancelled"
++
++        # The loop's Turn is still running, not interrupted by that cancel.
++        assert session.turn_active
++        release.set()
++        await asyncio.wait_for(loop_turn, timeout=10)
++        assert await _last_answer(session) == "loop answer"
++    finally:
++        await session.close()
++        await connection.host.close()
 diff --git a/tests/acp/test_session.py b/tests/acp/test_session.py
 index 85ed91a0..8e4d2988 100644
 --- a/tests/acp/test_session.py
