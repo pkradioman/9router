@@ -401,6 +401,20 @@ describe("autoDetectFilter (extras)", () => {
     const input = "Result of search in '/x' (total 3 files):\n- a/b.js\n- a/c.js\n- a/d.js";
     expect(autoDetectFilter(input).filterName).toBe("search-list");
   });
+  it("does not mistake a padded line-number dump for porcelain (#5957)", () => {
+    const dump = [];
+    for (let i = 1; i <= 60; i++) dump.push(`${String(i).padStart(6)}|\tline ${i} of the source`);
+    const text = dump.join("\n");
+    expect(autoDetectFilter(text)?.filterName).not.toBe("git-status");
+    // End-to-end: the detected filter must not collapse the dump to a status line.
+    const out = safeApply(autoDetectFilter(text), text);
+    expect(out).not.toContain("nothing to commit");
+    expect(out).toContain("line 30 of the source");
+  });
+  it("still detects porcelain when a status column is blank", () => {
+    const input = "M  src/a.js\nA  src/b.js\n M src/c.js\n?? new.txt\n";
+    expect(autoDetectFilter(input).filterName).toBe("git-status");
+  });
 });
 
 describe("safeApply", () => {
