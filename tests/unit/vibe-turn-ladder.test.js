@@ -222,6 +222,16 @@ describe("delivery", () => {
     expect(out.errors).toEqual([]);
   });
 
+  test("a stop sequence trims held text and ends the turn even with tools offered", async () => {
+    const fake = new FakeAcp([dialed("hello STOP world")]);
+    const out = await run(fake, body(ONE_ASK, { stop: ["STOP"] }));
+
+    expect(out.contents).toEqual(["hello "]);
+    expect(out.finishes).toEqual(["stop"]);
+    expect(fake.prompts).toHaveLength(1);
+    expect(out.errors).toEqual([]);
+  });
+
   test("preamble text before a client call is delivered once, before the call", async () => {
     const fake = new FakeAcp([capture("let me check", "write", { path: "a", content: "b" })]);
     const out = await run(fake, body(ONE_ASK));
