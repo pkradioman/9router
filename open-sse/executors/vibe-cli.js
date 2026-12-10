@@ -899,6 +899,11 @@ function getAcpClient(log) {
   return acpClient;
 }
 
+/** Test seam: install a scripted client in place of the shared ACP child (null restores). */
+export function setAcpClientForTests(client) {
+  acpClient = client;
+}
+
 // ─── Executor ────────────────────────────────────────────────────────────────
 
 function resolveWorkspaceCwd() {
