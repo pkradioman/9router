@@ -1112,10 +1112,6 @@ export class VibeCliExecutor extends BaseExecutor {
           if (sessionId) acp.cancel(sessionId);
           finish("Request aborted");
         };
-        if (signal) {
-          if (signal.aborted) onAbort();
-          else signal.addEventListener("abort", onAbort);
-        }
 
         // Streaming client, silent turn (queue wait, cold child, long thinking):
         // hold the wire open with a content-free role frame.
@@ -1201,6 +1197,13 @@ export class VibeCliExecutor extends BaseExecutor {
           fail: (err) => finish(`vibe-acp: ${err.message}`),
         };
         log?.info?.("VIBE", `turn ${turn.id} start tools=${tools.length} toolsFp=${toolsFingerprint.slice(0, 6)}`);
+
+        // Attach only now: finish() touches the turn object, so an already
+        // aborted signal must not fire before the turn exists (TDZ crash).
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort);
+        }
 
         // ── conversation: reuse the open ACP session, or flatten a new one ──
         let promptText = "";
