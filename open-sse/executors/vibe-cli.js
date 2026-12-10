@@ -451,8 +451,8 @@ const ACK_NO_TURN = '{"delivered":false,"error":"no client turn is waiting; call
 export function handleMcpRequest(turn, msg, res) {
   switch (msg.method) {
     case "initialize":
-      // Proof the harness actually connected the connector declared in
-      // session/new; the executor holds the answer until this arrives.
+      // Recorded for the bypass/rebind ladder; not a reason to flush held text
+      // (the harness connects eagerly even when the model never calls it).
       turn.mcpInitSeen = true;
       turn.onMcpInit?.();
       return mcpReply(res, msg, {
@@ -1028,10 +1028,11 @@ export class VibeCliExecutor extends BaseExecutor {
           }
         };
 
-        // Tools-bearing turns hold their text until the harness proves it
-        // connected the MCP connector (see the rebind/retry ladder below):
-        // text produced without the connector is the model flailing, and it
-        // must be droppable, not already on the client's wire.
+        // Tools-bearing turns hold their text until the model actually delivers
+        // a client call (or the turn ends cleanly). An MCP `initialize` is not
+        // proof of anything — the harness dials the connector eagerly while the
+        // model may spend the turn on denied builtins — and a retried turn must
+        // not leave the failed attempt's words on the client's wire.
         let gateOpen = tools.length === 0;
         const held = [];
         const openGate = () => {
@@ -1149,11 +1150,11 @@ export class VibeCliExecutor extends BaseExecutor {
           id: crypto.randomBytes(3).toString("hex"),
           tools,
           mcpInitSeen: false,
-          onMcpInit: openGate,
           // One run_typescript call can invoke several mcp_r9 tools; collect them
           // for a short window so the client receives every call, not just the first.
           capture: ({ name, args }) => {
             if (finished) return;
+            openGate();
             toolEmitted = true;
             pendingCalls.push({ id: `call_${crypto.randomBytes(6).toString("hex")}`, name, args });
             if (callsTimer) clearTimeout(callsTimer);
