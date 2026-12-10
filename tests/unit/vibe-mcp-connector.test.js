@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { connectorLost, decidePermissionOutcome, makeIdleStub } from "open-sse/executors/vibe-cli.js";
+import { connectorBypassed, connectorLost, decidePermissionOutcome, makeIdleStub } from "open-sse/executors/vibe-cli.js";
 import { handleMcpRequest } from "open-sse/executors/vibe-cli.js";
 
 describe("connectorLost", () => {
@@ -28,6 +28,31 @@ describe("connectorLost", () => {
 
   test("tool_choice none forbids calls, so a refusal there proves nothing either", () => {
     expect(connectorLost({ hasTools: true, toolChoice: "none", initSeen: false, foreignAttempt: true })).toBe(false);
+  });
+});
+
+describe("connectorBypassed", () => {
+  // Live case (opencode 2.5.1 TUI, session ses_d9fabcc5…): the harness had
+  // dialed the connector, but every `bash` went to Vibe's builtin, was denied
+  // with tool_denied, and the "access blocked" answer was relayed as success.
+  test("the connector was registered but the model only ran builtins", () => {
+    expect(connectorBypassed({ hasTools: true, toolChoice: undefined, foreignAttempt: true, toolEmitted: false })).toBe(true);
+  });
+
+  test("a delivered client call makes the turn valid even with a builtin attempt", () => {
+    expect(connectorBypassed({ hasTools: true, toolChoice: "auto", foreignAttempt: true, toolEmitted: true })).toBe(false);
+  });
+
+  test("a text-only turn proves nothing either way", () => {
+    expect(connectorBypassed({ hasTools: true, toolChoice: undefined, foreignAttempt: false, toolEmitted: false })).toBe(false);
+  });
+
+  test("no tools were offered", () => {
+    expect(connectorBypassed({ hasTools: false, toolChoice: undefined, foreignAttempt: true, toolEmitted: false })).toBe(false);
+  });
+
+  test("tool_choice none forbids calls", () => {
+    expect(connectorBypassed({ hasTools: true, toolChoice: "none", foreignAttempt: true, toolEmitted: false })).toBe(false);
   });
 });
 

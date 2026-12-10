@@ -64,6 +64,10 @@ export function startKeepalive(emit, intervalMs = KEEPALIVE_MS) {
 // silence (no turn, no pending RPC) and respawn lazily on the next request.
 const ACP_IDLE_STOP_MS = Number(process.env.VIBE_ACP_IDLE_MS) || 30 * 60_000;
 const IDLE_SWEEP_INTERVAL_MS = 60_000;
+// Test-only knob: treat every tools turn as a builtin bypass so the retry
+// ladder and its terminal error can be exercised on staging without waiting
+// for a model that happens to drift off the connector.
+const FORCE_BYPASS = /^(1|true)$/i.test(process.env.VIBE_FORCE_BYPASS || "");
 
 // ─── Binary discovery ────────────────────────────────────────────────────────
 
@@ -216,6 +220,14 @@ export function buildDeltaPromptText(newMessages) {
     .join("\n\n");
 }
 
+/** Prepended when a retry follows a turn the model spent on Vibe builtins. */
+const BYPASS_NOTICE = [
+  "[System] Your previous attempt on this same request used Vibe's built-in tools (shell, read, write, ...).",
+  "They run on the gateway host, not the client's machine, and most are denied with tool_denied.",
+  "The client's tools exist only inside the connector and are called through run_typescript exactly as above.",
+  "Do not explain the failure; perform the request's next step with a client tool.",
+].join("\n");
+
 function toolName(t) {
   return t?.function?.name || t?.name || "";
 }
@@ -346,6 +358,18 @@ export function bindTurnToken(turns, { newToken, sessionToken, turn }) {
  */
 export function connectorLost({ hasTools, toolChoice, initSeen, foreignAttempt }) {
   return hasTools && toolChoice !== "none" && !initSeen && Boolean(foreignAttempt);
+}
+
+/**
+ * The connector was registered (the harness dials it eagerly, so `initSeen`
+ * proves nothing about the model's choice) yet the model ran only Vibe
+ * builtins and delivered no client call: seen live as every `bash` denied with
+ * `tool_denied`, then a "blocked" answer relayed as success. Builtins execute
+ * on the gateway host, never on the client's machine, so such a turn must be
+ * retried, not delivered.
+ */
+export function connectorBypassed({ hasTools, toolChoice, foreignAttempt, toolEmitted }) {
+  return hasTools && toolChoice !== "none" && Boolean(foreignAttempt) && !toolEmitted;
 }
 
 /**
@@ -1149,7 +1173,11 @@ export class VibeCliExecutor extends BaseExecutor {
               // search, fetch) — the model working without the client's tools.
               // Ask mode auto-allows a few of these, so no permission prompt
               // would otherwise reveal it.
-              if (update.kind && update.kind !== "other") turn.foreignAttempt = true;
+              if (update.kind && update.kind !== "other") {
+                turn.foreignAttempt = true;
+                // Kind only: titles and arguments can carry command text.
+                log?.info?.("VIBE", `builtin ${update.kind} turn=${turn.id}`);
+              }
             }
           },
           decidePermission: (params) => {
@@ -1173,9 +1201,9 @@ export class VibeCliExecutor extends BaseExecutor {
         let promptImages = [];
         let convKey = null;
 
-        const openFresh = async ({ remember = true } = {}) => {
+        const openFresh = async ({ remember = true, notice = "" } = {}) => {
           const systemBlock = buildSystemBlock(tools);
-          promptText = systemBlock ? `${systemBlock}\n\n${buildPromptText(messages)}` : buildPromptText(messages);
+          promptText = [notice, systemBlock, buildPromptText(messages)].filter(Boolean).join("\n\n");
           promptText = withJsonInstruction(promptText);
           promptImages = collectImageBlocks(messages);
           if (promptImages.length) log?.info?.("VIBE", `attaching ${promptImages.length} image(s) (fresh session)`);
@@ -1258,17 +1286,31 @@ export class VibeCliExecutor extends BaseExecutor {
               const result = await acp.prompt(sessionId, promptText, turn, promptImages);
               usage = result?.usage || null;
               if (finished) return;
+              if (FORCE_BYPASS && tools.length) {
+                turn.foreignAttempt = true;
+                log?.info?.("VIBE", `VIBE_FORCE_BYPASS active turn=${turn.id}`);
+              }
               if (pendingCalls.length) {
                 flushCalls();
                 return;
               }
-              if (lostConnector()) {
+              const lost = lostConnector();
+              const bypassed = !lost && connectorBypassed({
+                hasTools: tools.length > 0,
+                toolChoice: b.tool_choice,
+                foreignAttempt: turn.foreignAttempt,
+                toolEmitted,
+              });
+              if (lost || bypassed) {
+                const why = lost ? "connector missing" : "builtin bypass";
                 if (attempt >= 3) {
-                  log?.info?.("VIBE", `connector missing turn=${turn.id} attempt=${attempt} — giving up`);
-                  finish("vibe: the harness did not register the MCP connector (r9); no tool could be offered");
+                  log?.info?.("VIBE", `${why} turn=${turn.id} attempt=${attempt} — giving up`);
+                  finish(lost
+                    ? "vibe: the harness did not register the MCP connector (r9); no tool could be offered"
+                    : "vibe: the model used built-in tools the gateway denies and never called a client tool");
                   return;
                 }
-                log?.info?.("VIBE", `connector missing turn=${turn.id} attempt=${attempt}${continuation ? " (continuation)" : ""} — rebuilding session`);
+                log?.info?.("VIBE", `${why} turn=${turn.id} attempt=${attempt}${continuation ? " (continuation)" : ""} — rebuilding session`);
                 continuation = false;
                 held.length = 0;
                 stopBuffer = "";
@@ -1289,7 +1331,7 @@ export class VibeCliExecutor extends BaseExecutor {
                 turn.mcpInitSeen = false;
                 turn.foreignAttempt = false;
                 sessEntry = null;
-                await openFresh();
+                await openFresh({ notice: bypassed ? BYPASS_NOTICE : "" });
                 sessEntry.busy = true;
                 continue;
               }
