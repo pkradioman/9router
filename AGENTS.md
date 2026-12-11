@@ -323,6 +323,12 @@ and shows the old version while `/api/version` reports the new one.
   Dashboard: `/dashboard/token-saver`, API `/api/token-saver/stats?period=24h|7d|30d|all`.
 - **Desktop shell:** Electron tray app, NSIS per-user install, Ctrl+Q quits, closing the
   window keeps the tray alive, gateway binds `0.0.0.0:20128`.
+- **Update check:** `/api/version` must never poll the upstream npm package. Upstream
+  `9router` is a different product line (0.6.x vs fork 0.5.x), and the sidebar's install
+  command (`npm i -g 9router@latest`) replaced the fork with upstream. Fork builds ship
+  only through this build/install pipeline, so the route reports `hasUpdate:false`
+  unconditionally. `tests/unit/version-route.test.js` guards it; after an upstream merge
+  re-apply this rewrite if `src/app/api/version/route.js` comes back with the npm poll.
 
 ## Tests
 
