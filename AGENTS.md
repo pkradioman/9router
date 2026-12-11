@@ -360,12 +360,13 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 ## Current state
 
 - Source version **0.5.153**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Ubuntu (`ubuntu-dell`) runs **0.5.153** (AppImage, installed 2026-12-11 from commit
-  `e4542843`; 0.5.152 kept for rollback; post-install: route cache cleared for BUILD_ID
-  `JFpuvAQKSy0io7TY9XKUM`, healthy + tray ready on 20128, one real `nexus/auto` request →
-  glm-5p3-flash "ok" with a priced row `priced:true`, saver v=1, components summing to cost
-  0.000902). Windows production still runs **0.5.152** (`fork-v0.5.152`, installed 2026-12-09):
-  the 0.5.153 installer is built from `e4542843` and preflight-PASSed but not installed.
+  Both hosts run **0.5.153** as of 2026-12-11, installed from commit `e4542843`.
+  Windows production (`fork-v0.5.153`, installed 2026-12-11): route cache cleared for
+  BUILD_ID `A9RCqHFmHcvfZodaOYI1_`, `healthy` + `tray ready` on 20128, one real
+  `nexus/auto` request → glm-5p3-flash "ok" with a priced row `priced:true`, saver v=1,
+  components summing to cost 0.000902; staging 20129 stopped and free. Ubuntu (`ubuntu-dell`)
+  runs the AppImage (BUILD_ID `JFpuvAQKSy0io7TY9XKUM`, same verify set). 0.5.152 kept on
+  both for rollback.
 - Vibe `tool_denied` relay (0.5.153): a real opencode session (`ses_d9fabcc5…`) answered from
   Vibe builtins while the client tools showed `tool_denied` — the harness dials the MCP
   connector eagerly, so `connectorLost`'s `!initSeen` guard could never fire. `connectorBypassed`
