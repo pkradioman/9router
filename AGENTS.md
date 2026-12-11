@@ -359,14 +359,24 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.152**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Windows production runs **0.5.152** (`fork-v0.5.152`, installed 2026-12-09; `fork-v0.5.150`
-  was tagged but never installed). Ubuntu (`ubuntu-dell`) also runs **0.5.152** (installed
-  2026-12-09 after Windows; 0.5.150 kept for rollback). 0.5.142–0.5.151 work shipped with
-  earlier builds. Windows post-install: route cache cleared for BUILD_ID `aI6XiBlG-PdwCYA0B7y65`,
-  healthy + tray ready on 20128, and one real `deploy-ai/deepseek-ai/deepseek-v4.1-flash-1017`
-  request → 200 "ok" in 1.6 s with a priced row (`priced:true`, saver v=1, components summing
-  to cost 0.00004715).
+- Source version **0.5.153**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
+  Ubuntu (`ubuntu-dell`) runs **0.5.153** (AppImage, installed 2026-12-11 from commit
+  `e4542843`; 0.5.152 kept for rollback; post-install: route cache cleared for BUILD_ID
+  `JFpuvAQKSy0io7TY9XKUM`, healthy + tray ready on 20128, one real `nexus/auto` request →
+  glm-5p3-flash "ok" with a priced row `priced:true`, saver v=1, components summing to cost
+  0.000902). Windows production still runs **0.5.152** (`fork-v0.5.152`, installed 2026-12-09):
+  the 0.5.153 installer is built from `e4542843` and preflight-PASSed but not installed.
+- Vibe `tool_denied` relay (0.5.153): a real opencode session (`ses_d9fabcc5…`) answered from
+  Vibe builtins while the client tools showed `tool_denied` — the harness dials the MCP
+  connector eagerly, so `connectorLost`'s `!initSeen` guard could never fire. `connectorBypassed`
+  now declares failure when the model ran a builtin and delivered no client call, retries with
+  a "use the connector, not builtins" notice, escalates to a child restart, then ends loud.
+  Tools-turn text is gated on a delivered client call (or a clean end), so a retried attempt's
+  words never reach the client. A pre-aborted signal no longer crashes `finish()` (abort
+  listener attaches after the turn exists). Coverage: exhaustive guard matrix (80 points vs an
+  independent spec), declared-FSM transition coverage (18/18, suite fails on a missing
+  transition), per-run invariants (single terminal, ≤3 attempts, no uncaptured call relayed,
+  no retried-attempt text), A/B on pre-fix code (3 red). 97 vibe unit tests.
 - Vibe connector loss on continuations (0.5.151, in production since 0.5.152 on both hosts):
   two defects made Vibe turns flaky. (1) `connectorLost()` treated "no MCP `initialize` this
   turn" as proof of loss, but the harness connects the MCP server only when a turn needs it —
