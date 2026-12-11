@@ -66,7 +66,7 @@ export async function getPricingForModel(provider, model, providerKeys = []) {
     if (declared) return declared;
   }
 
-  const { getPricingForModel: resolveConst, getExactPricingForModel } = await import("open-sse/providers/pricing.js");
+  const { getPricingForModel: resolveConst, getExactPricingForModel, PROVIDER_PRICING, isFreeModel } = await import("open-sse/providers/pricing.js");
   const isCustomNode = keys.some((k) => k.startsWith("openai-compatible-"));
   if (isCustomNode) {
     for (const key of keys) {
@@ -76,6 +76,15 @@ export async function getPricingForModel(provider, model, providerKeys = []) {
     return null;
   }
 
+  // A hand-written gateway price and a free namespace stay authoritative; next
+  // comes the list price synced daily from models.dev, so a price change upstream
+  // needs no code change; the static tables remain the fallback.
+  if (provider && PROVIDER_PRICING[provider]?.[model]) return PROVIDER_PRICING[provider][model];
+  if (!isFreeModel(model)) {
+    const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
+    const synced = getCatalogPricing(provider, model);
+    if (synced) return synced;
+  }
   return resolveConst(provider, model);
 }
 
