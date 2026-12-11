@@ -4,7 +4,7 @@ Fork workflow for `pkradioman/9router`. Read `CLAUDE.md` first for architecture 
 `open-sse/AGENTS.md` before touching the router engine. This file covers what is
 specific to this fork, how it is built, and how upstream is merged.
 
-Last updated: 2026-12-09
+Last updated: 2026-12-11
 
 ## Local copy
 
@@ -39,10 +39,19 @@ git checkout fork/main && git merge --no-ff upstream/master
 - Tag before and after: `pre-upstream-merge-<oldver>`, `fork-v<newver>`.
 - Known conflict: `package.json`. Resolution is always the same —
   version = fork build number, deps = upstream except `electron`/`electron-builder`,
-  scripts = union of both (keep `desktop:*`, `repair:usage-costs`).
+  scripts = union of both (keep `desktop:*`, `repair:usage-costs`), overrides = union.
+- The v0.6.1 merge also conflicted in (resolution in parentheses):
+  `open-sse/providers/pricing.js` (keep the fork component breakdown + `reasoning_separate`
+  gate, fold in upstream rate tiers), `src/lib/db/repos/pricingRepo.js` (fork identity chain
+  first, then upstream models.dev catalog sync), `open-sse/executors/{index,default}.js`
+  (keep vibe-cli beside upstream mistral; inject → strip → finalizeClaudeRequest),
+  `open-sse/providers/registry/index.js` (vibe-cli keeps its slot, renumber upstream
+  additions), connection/pricing modals (fork cloudflare `gatewayId` + upstream azurePool),
+  `src/app/layout.js` (union imports). Check `git status` for the real set every merge.
 - After a merge the current-tree copies of the five heavily edited files must be
   spot-checked: `open-sse/providers/pricing.js`, `src/lib/db/repos/usageRepo.js`,
   `open-sse/utils/stream.js`, `open-sse/utils/streamHandler.js`, `open-sse/handlers/chatCore.js`.
+  Also confirm `src/app/api/version/route.js` still reports `hasUpdate:false`.
   Everything else in the fork is additive files + thin hooks.
 
 ## Versioning
@@ -151,12 +160,18 @@ Host alias is `radioman@ubuntu-dell.local` (the known_hosts entry is `.local`, n
 
 ```bash
 V=<ver>; F=9Router-$V-x86_64.AppImage
-scp $F radioman@ubuntu-dell.local:/tmp/$F
+scp $F radioman@ubuntu-dell.local:~/.local/opt/9router-$V/9Router.AppImage
 ssh radioman@ubuntu-dell.local "
-  mkdir -p ~/.local/opt/9router-$V && mv /tmp/$F ~/.local/opt/9router-$V/9Router.AppImage &&
-  cp /tmp/9router-$V-icon.png ~/.local/opt/9router-$V/icon.png && chmod +x ~/.local/opt/9router-$V/9Router.AppImage &&
-  sed -i 's#9router-[0-9.]*#9router-$V#g' ~/.local/share/applications/9router-linux.desktop"
+  chmod +x ~/.local/opt/9router-$V/9Router.AppImage &&
+  cp ~/.local/opt/9router-<prev>/icon.png ~/.local/opt/9router-$V/icon.png &&
+  sed -i 's#/opt/9router-[0-9.]*#/opt/9router-$V#g' ~/.local/share/applications/9router-linux.desktop"
 ```
+
+- scp straight into the version dir: `/tmp` is tmpfs and a staged file has disappeared
+  before the next command ran.
+- Keep `/opt/` in the sed pattern. `s#9router-[0-9.]*#…#g` also matches the zero digits in
+  `9router-linux-desktop` and silently renames the DATA_DIR — the app then boots with an
+  empty database.
 
 Restart: Electron holds a single-instance lock, so stop the old build first, then relaunch
 inside the GNOME/Wayland session. Pass that session's env (read it from
@@ -165,10 +180,16 @@ on the launched app's inherited pipes:
 
 ```bash
 ssh radioman@ubuntu-dell.local 'kill -TERM <old-pid>; sleep 3; ss -ltn | grep 20128 || echo free'
-ssh radioman@ubuntu-dell.local 'env DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 \
+ssh radioman@ubuntu-dell.local 'env DATA_DIR=/home/radioman/.local/share/9router-linux-desktop \
+  DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 \
   DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_SESSION_TYPE=wayland \
-  setsid -f gtk-launch 9router-linux </dev/null >/dev/null 2>&1'
+  setsid -f ~/.local/opt/9router-<ver>/9Router.AppImage </dev/null >/dev/null 2>&1'
 ```
+
+Run the AppImage directly with an explicit `DATA_DIR` instead of `gtk-launch`: gtk-launch
+once ignored an edited Exec and started the app with the old broken data dir. Do not kill by
+`pkill -f <pattern>` over ssh — the remote `bash -c` command line contains the pattern and
+`pkill` kills its own shell (exit 255) before doing the work; kill the listening PID instead.
 
 Verify: `/api/version` + `/api/health` on 20128, `~/.config/9router/desktop/desktop.log`
 shows `route cache cleared for new build …` / `healthy` / `tray ready`, and one real
@@ -210,7 +231,7 @@ Staging lifecycle rules:
 
 - Staging is a **transient verification instance**, not a service. Start it for the checks,
   stop it when the task is promoted or abandoned. Never leave it running "for review" —
-  production 0.5.141 serves review traffic, and an idle staging holds ~200 MB plus whatever
+  production 0.6.2 serves review traffic, and an idle staging holds ~200 MB plus whatever
   its ACP child grew to.
 - Stop it by the listening PID, and verify the port went free:
 
@@ -365,14 +386,17 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.5.153**, branch `fork/main`, upstream merged at `5ae63d22` (v0.5.123).
-  Both hosts run **0.5.153** as of 2026-12-11, installed from commit `e4542843`.
-  Windows production (`fork-v0.5.153`, installed 2026-12-11): route cache cleared for
-  BUILD_ID `A9RCqHFmHcvfZodaOYI1_`, `healthy` + `tray ready` on 20128, one real
-  `nexus/auto` request → glm-5p3-flash "ok" with a priced row `priced:true`, saver v=1,
-  components summing to cost 0.000902; staging 20129 stopped and free. Ubuntu (`ubuntu-dell`)
-  runs the AppImage (BUILD_ID `JFpuvAQKSy0io7TY9XKUM`, same verify set). 0.5.152 kept on
-  both for rollback.
+- Source version **0.6.2**, branch `fork/main`, upstream merged at `2fb8f56f` (v0.6.1,
+  2026-12-11; 91 commits from v0.5.123). Build commit `3e812b87`, tagged `fork-v0.6.2`;
+  pre-merge tag `pre-upstream-merge-0.5.154`. Both hosts installed 2026-12-11:
+  Windows production — route cache cleared for BUILD_ID `vID2Sujy1KS6f7bXZDRWd`,
+  `healthy` + `tray ready` on 20128, one real `nexus/auto` request → glm-5p3-flash "ok",
+  priced row `priced:true`, saver v=1, components summing to cost 0.000518; Ubuntu
+  (`ubuntu-dell`) — AppImage sha256 `6973f9bb…`, route cache cleared for BUILD_ID
+  `Ta1-Bt1iNNs5zr1bVGRtv`, healthy + tray ready, priced row 0.000966, same verify set.
+  Staging 20129 stopped and free. `/api/version` reports `hasUpdate:false` on both (the
+  fork never advertises the upstream npm line; the 0.5.154 banner-fix build was superseded
+  by this merge and never installed). 0.5.153 kept on both for rollback.
 - Vibe `tool_denied` relay (0.5.153): a real opencode session (`ses_d9fabcc5…`) answered from
   Vibe builtins while the client tools showed `tool_denied` — the harness dials the MCP
   connector eagerly, so `connectorLost`'s `!initSeen` guard could never fire. `connectorBypassed`
