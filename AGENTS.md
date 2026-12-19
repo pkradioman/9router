@@ -388,15 +388,25 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 - Source version **0.6.2**, branch `fork/main`, upstream merged at `2fb8f56f` (v0.6.1,
   2026-12-11; 91 commits from v0.5.123). Build commit `3e812b87`, tagged `fork-v0.6.2`;
-  pre-merge tag `pre-upstream-merge-0.5.154`. Both hosts installed 2026-12-11:
+  pre-merge tag `pre-upstream-merge-0.5.154`. Windows production + Ubuntu installed 2026-12-11:
   Windows production — route cache cleared for BUILD_ID `vID2Sujy1KS6f7bXZDRWd`,
   `healthy` + `tray ready` on 20128, one real `nexus/auto` request → glm-5p3-flash "ok",
   priced row `priced:true`, saver v=1, components summing to cost 0.000518; Ubuntu
   (`ubuntu-dell`) — AppImage sha256 `6973f9bb…`, route cache cleared for BUILD_ID
   `Ta1-Bt1iNNs5zr1bVGRtv`, healthy + tray ready, priced row 0.000966, same verify set.
-  Staging 20129 stopped and free. `/api/version` reports `hasUpdate:false` on both (the
-  fork never advertises the upstream npm line; the 0.5.154 banner-fix build was superseded
-  by this merge and never installed). 0.5.153 kept on both for rollback.
+  Staging 20129 stopped and free. `/api/version` reports `hasUpdate:false` on every installed
+  host (the fork never advertises the upstream npm line; the 0.5.154 banner-fix build was
+  superseded by this merge and never installed). 0.5.153 kept on both for rollback.
+- Mercury2 (`192.168.1.210`, Windows, ssh `radioman`) upgraded 2026-12-19 from 0.5.141
+  (pre-banner-fix, was advertising `hasUpdate:true`) using the existing `fork-v0.6.2`
+  setup artifact, sha256 `ab622297…` — no rebuild. Route cache cleared for BUILD_ID
+  `vID2Sujy1KS6f7bXZDRWd`, healthy + tray ready on 20128, `hasUpdate:false`. Verify request
+  used `deploy-ai/deepseek-ai/deepseek-v4.1-flash-1017` because the only key (`mercury2`)
+  allows just three models → "state-ok", priced row 0.000027568, saver v=1. Gotchas:
+  the silent install kills the app, and an app launched over ssh dies with the session —
+  relaunch via `schtasks /Create … /SC ONCE` + `schtasks /Run`, then delete the task.
+  Pre-existing on that host: the `mistral-studio` connection returns upstream 401
+  "Invalid API Key" (not upgrade-related).
 - Vibe `tool_denied` relay (0.5.153): a real opencode session (`ses_d9fabcc5…`) answered from
   Vibe builtins while the client tools showed `tool_denied` — the harness dials the MCP
   connector eagerly, so `connectorLost`'s `!initSeen` guard could never fire. `connectorBypassed`
