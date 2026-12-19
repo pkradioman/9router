@@ -417,8 +417,9 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `auth/cli-secret`) truncated to 16 hex; `TEMP` under ssh is `D:\temp`, so use absolute
   paths for scp'd files. opencode on that host (v2.6.4, Volta) now has a new
   `~/.config/opencode/opencode.json` with provider `9router` → `http://127.0.0.1:20128/v1`,
-  key `mercury2`, models deploy/river/marin 1214 + deploy 1017 (no default model set);
-  `opencode models` lists them and one `opencode run` wrote a priced row.
+  key `mercury2`, models deploy/river/marin 1214 only (no default model set; the key was
+  later trimmed to exactly those three 1214 refs, so deploy 1017 was dropped from opencode
+  too); `opencode models` lists them and one `opencode run` wrote a priced row.
 - Vibe `tool_denied` relay (0.5.153): a real opencode session (`ses_d9fabcc5…`) answered from
   Vibe builtins while the client tools showed `tool_denied` — the harness dials the MCP
   connector eagerly, so `connectorLost`'s `!initSeen` guard could never fire. `connectorBypassed`
