@@ -38,10 +38,14 @@ import {
 } from "@/shared/constants/keyAccess.js";
 import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import * as log from "../utils/logger.js";
 
 const lower = (s) => String(s).toLowerCase();
-const canonicalModel = (provider, model) => lower(`${provider}/${model}`);
+// Capability markers (`[fast]`, `[1m]`) are per-request flags, not part of the
+// target: the chat handler strips them before this gate runs, so an allow entry
+// that carries one must resolve to the same identity or it could never match.
+const canonicalModel = (provider, model) => lower(`${provider}/${stripModelContextMarker(model).model}`);
 
 /**
  * The client key, read from the same places and in the same order as the

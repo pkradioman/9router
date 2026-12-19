@@ -48,6 +48,7 @@ beforeEach(() => {
   key("b", { restricted: true, allow: ["openai/MODEL-B"] });
   key("empty", { restricted: true, allow: [] });
   key("cx", { restricted: true, allow: ["cx/gpt-5"] });
+  key("marked", { restricted: true, allow: ["cx/gpt-6-astra[fast]"] });
   key("node", { restricted: true, allow: ["mock/glm-4"] });
   key("tavily", { restricted: true, allow: ["tavily", "Main"] });
 });
@@ -121,6 +122,21 @@ describe("resolution cannot be used to bypass", () => {
     expect(await engine.getKeyAccessContext(req("sk-empty", { header: "x-goog-api-key" }))).not.toBeNull();
     expect(await engine.getKeyAccessContext(req("sk-empty", { header: "x-api-key" }))).not.toBeNull();
     expect(await engine.getKeyAccessContext(req("sk-empty", { query: true }))).not.toBeNull();
+  });
+});
+
+describe("capability markers", () => {
+  it("an allow entry carrying [fast] matches the bare model the chat handler passes", async () => {
+    expect(await status("sk-marked", "cx/gpt-6-astra")).toBe(200);
+    expect(await status("sk-marked", "codex/gpt-6-astra")).toBe(200);
+    expect(await status("sk-marked", "cx/gpt-6-astra[fast]")).toBe(200);
+    expect(await status("sk-marked", "cx/gpt-6-astra[1m]")).toBe(200); // same target
+    expect(await status("sk-marked", "cx/gpt-6-sol")).toBe(403);
+  });
+  it("/v1/models keeps the marked listing for a key that lists it", async () => {
+    const list = [{ id: "cx/gpt-6-astra[fast]", object: "model", owned_by: "cx" }];
+    const kept = await engine.filterModelsListForKey(await ctxFor("sk-marked"), list);
+    expect(kept.map((m) => m.id)).toEqual(["cx/gpt-6-astra[fast]"]);
   });
 });
 
