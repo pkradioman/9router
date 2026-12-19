@@ -406,7 +406,16 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   the silent install kills the app, and an app launched over ssh dies with the session —
   relaunch via `schtasks /Create … /SC ONCE` + `schtasks /Run`, then delete the task.
   Pre-existing on that host: the `mistral-studio` connection returns upstream 401
-  "Invalid API Key" (not upgrade-related).
+  "Invalid API Key" (not upgrade-related; owner chose to leave it). Same day, model list
+  synced via the dashboard API (no direct DB writes): Deploy rolled to
+  `deepseek-ai/deepseek-v4.1-flash-1214` (custom model + pricing + defaultModel on both
+  connections), `River` and `marin` nodes copied from the Windows main host (node +
+  connection key + model + pricing for river), key `mercury2` allow-list extended with the
+  three 1214 refs, stale `mistral-vibe` pricing removed. Verified per model: all `state-ok`;
+  deploy/river priced with components summing to cost, marin `priced:false` (no rate on any
+  host). API mutations need `x-9r-cli-token` = sha256(`machine-id` + `9r-cli-auth` +
+  `auth/cli-secret`) truncated to 16 hex; `TEMP` under ssh is `D:\temp`, so use absolute
+  paths for scp'd files.
 - Vibe `tool_denied` relay (0.5.153): a real opencode session (`ses_d9fabcc5…`) answered from
   Vibe builtins while the client tools showed `tool_denied` — the harness dials the MCP
   connector eagerly, so `connectorLost`'s `!initSeen` guard could never fire. `connectorBypassed`
