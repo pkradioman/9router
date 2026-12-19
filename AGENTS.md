@@ -415,7 +415,10 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   deploy/river priced with components summing to cost, marin `priced:false` (no rate on any
   host). API mutations need `x-9r-cli-token` = sha256(`machine-id` + `9r-cli-auth` +
   `auth/cli-secret`) truncated to 16 hex; `TEMP` under ssh is `D:\temp`, so use absolute
-  paths for scp'd files.
+  paths for scp'd files. opencode on that host (v2.6.4, Volta) now has a new
+  `~/.config/opencode/opencode.json` with provider `9router` → `http://127.0.0.1:20128/v1`,
+  key `mercury2`, models deploy/river/marin 1214 + deploy 1017 (no default model set);
+  `opencode models` lists them and one `opencode run` wrote a priced row.
 - Vibe `tool_denied` relay (0.5.153): a real opencode session (`ses_d9fabcc5…`) answered from
   Vibe builtins while the client tools showed `tool_denied` — the harness dials the MCP
   connector eagerly, so `connectorLost`'s `!initSeen` guard could never fire. `connectorBypassed`
