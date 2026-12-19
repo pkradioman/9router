@@ -386,6 +386,20 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
+- Source version **0.6.3** (build commit `fc6fb18d`, tagged `fork-v0.6.3`, tgz sha256
+  `036963bf…`). `fix(auth)`: key-access matching now strips `[fast]`/`[1m]` markers from
+  both sides before comparing resolved identities. Before this, a restricted key whose
+  allow list carried only marked ids (e.g. `cx/gpt-6.2-sol[fast]`) denied every request:
+  the chat handler strips markers before the gate runs, so the gate compared the bare
+  `cx/gpt-6.2-sol` against the marked entry and returned 403. Windows production installed
+  2026-12-20: route cache cleared for BUILD_ID `ZB9oYSwes1JuhCiw521Pb`, `healthy` +
+  `tray ready` on 20128; real `cx/gpt-6.2-sol[fast]` → "ok", priced row 0.001371,
+  `serviceTier:"priority"`. Staging 20129 reproduced the .199 config (allow list with only
+  the two `[fast]` entries): marked request 200 + priority, bare variant 200, unlisted
+  model still 403 — then stopped, port free. The ubuntu AppImage is still 0.6.2; as an
+  interim fix its Default Key got bare `cx/gpt-6.1-terra` + `cx/gpt-6.2-sol` added via the
+  keys API (2026-12-19), after which both `[fast]` models returned 200 with
+  `serviceTier:"priority"`. Rebuild the ubuntu AppImage from `fork-v0.6.3` when convenient.
 - Source version **0.6.2**, branch `fork/main`, upstream merged at `2fb8f56f` (v0.6.1,
   2026-12-11; 91 commits from v0.5.123). Build commit `3e812b87`, tagged `fork-v0.6.2`;
   pre-merge tag `pre-upstream-merge-0.5.154`. Windows production + Ubuntu installed 2026-12-11:
