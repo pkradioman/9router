@@ -396,10 +396,14 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `tray ready` on 20128; real `cx/gpt-6.2-sol[fast]` → "ok", priced row 0.001371,
   `serviceTier:"priority"`. Staging 20129 reproduced the .199 config (allow list with only
   the two `[fast]` entries): marked request 200 + priority, bare variant 200, unlisted
-  model still 403 — then stopped, port free. The ubuntu AppImage is still 0.6.2; as an
-  interim fix its Default Key got bare `cx/gpt-6.1-terra` + `cx/gpt-6.2-sol` added via the
-  keys API (2026-12-19), after which both `[fast]` models returned 200 with
-  `serviceTier:"priority"`. Rebuild the ubuntu AppImage from `fork-v0.6.3` when convenient.
+  model still 403 — then stopped, port free. Ubuntu (`ubuntu-dell`, 192.168.1.199) upgraded to
+  0.6.3 on 2026-12-20 from this AppImage (sha256 `329e4357…`, copied straight into
+  `~/.local/opt/9router-0.6.3/`, desktop entry repointed): route cache cleared for BUILD_ID
+  `G4bav5b7--lkkiwT6CaSK`, `healthy` + `tray ready` on 20128, `hasUpdate:false`, real
+  `cx/gpt-6.2-sol[fast]` → "ok", priced row 0.001371, `serviceTier:"priority"`. 0.6.2 kept
+  in `~/.local/opt/9router-0.6.2/` for rollback. The earlier interim fix (bare
+  `cx/gpt-6.1-terra` + `cx/gpt-6.2-sol` added to its Default Key allow list on 2026-12-19)
+  is now redundant but harmless.
 - Source version **0.6.2**, branch `fork/main`, upstream merged at `2fb8f56f` (v0.6.1,
   2026-12-11; 91 commits from v0.5.123). Build commit `3e812b87`, tagged `fork-v0.6.2`;
   pre-merge tag `pre-upstream-merge-0.5.154`. Windows production + Ubuntu installed 2026-12-11:
