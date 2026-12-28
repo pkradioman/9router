@@ -386,6 +386,18 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
+- Source version **0.6.5** (build commit `78e7ba3e`, tgz sha256 `36561ea4…`, BUILD_ID
+  `j2DOyUd0KarA2ZmOPeoph`): staged 2026-12-29, **not installed**, waiting for the owner. The
+  spawned `vibe-acp` gets `HARNESS_ENV`: `VIBE_ENABLED_TOOLS=["r9_*"]` (allowlist, so new Vibe
+  builtins stay off) plus skills, connectors, subagents, background processes and project
+  context off and the minimal harness prompt; the user's own `vibe` is untouched. Small tools
+  turn on Vibe 3.2.9: 17.0k → 5.6k prompt tokens. A relayed tool call now waits for the
+  cancelled turn's real usage (62–75 ms, 1 s cap, then an estimate); before, those rows logged
+  about 0 output tokens, so **Vibe usage in the dashboard rises without real use rising** and
+  older tool-call rows stay too low. Staging: e2e 9/9; a 7-turn coding task correct on 3 runs
+  (2 of them concurrent), 0 zero-output rows, 0 builtin calls, rebuilds or non-connector
+  permissions. Same task on 0.6.4: also correct, but 8/9 and 4/7 rows had zero output. Build
+  kept in `.tmp/staging-0.6.5/`.
 - Source version **0.6.4** (build commit `91da1d0e`, tagged `fork-v0.6.4`, tgz sha256 `2240c844…`, BUILD_ID
   `xI7WHg0W3ppswYlip3g5P`): staged and installed on Windows production 2026-12-29; Ubuntu and
   Mercury2 not upgraded. Vibe
@@ -629,7 +641,8 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   Final 0.5.138 sweep: 26 holds, t6 inconclusive by construction (capture only fires from a
   real MCP `tools/call`), 3 accepted limitations: `max_tokens`/`n` are not expressible over
   ACP (logged as `VIBE ignored params: …` every request), and Vibe ask mode auto-allows its
-  own allowlisted shell (`ls`; outside-cwd `cat`/`curl`/reads are denied). Contracts shipped:
+  own allowlisted shell (`ls`; outside-cwd `cat`/`curl`/reads are denied). (0.6.5 no longer
+  offers Vibe's own tools.) Contracts shipped:
   multi-call relay with 150 ms flush; `stop` trimmed locally (stream-safe holdback);
   `parallel_tool_calls:false` relays one call per turn; `response_format:json_object`;
   session key ignores caveman/ponytail text appended to the system message (a saver toggle
