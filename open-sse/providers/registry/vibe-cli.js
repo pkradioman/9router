@@ -23,9 +23,6 @@ export default {
     format: "openai",
   },
   models: [
-    { id: "mistral-large-4-0", name: "Mistral Large 4.0" },
     { id: "deepseek-v4-1-flash-1017", name: "DeepSeek V4.1 Flash" },
-    { id: "zai-glm-5-3", name: "GLM 5.3" },
-    { id: "zai-glm-5-3-flash", name: "GLM 5.3 Flash" },
   ],
 };
