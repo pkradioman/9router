@@ -60,7 +60,7 @@ describe("VibeAcpClient thinking", () => {
     });
     await client.openSession({ cwd: "/tmp", mcpUrl: null, model: "deepseek-v4-1-flash-1017", turn: {} });
     expect(calls).toContainEqual(["session/set_config_option", "thinking", "high"]);
-    expect(client.currentThinking).toBe("high");
+    expect(client.thinking.get("s1").level).toBe("high");
   });
 
   it("does not write thinking when it is already high", async () => {
@@ -107,20 +107,52 @@ describe("VibeAcpClient thinking", () => {
     expect(calls).toContainEqual(["session/set_config_option", "thinking", "max"]);
   });
 
-  it("re-asserts high on a reused session after the global value drifted", async () => {
-    const calls = [];
+  // Fake harness. shared=true is Vibe < 3.2.5 (a write moves every session),
+  // shared=false is 3.2.5+ (a write stays in its own session).
+  async function twoSessions({ shared }) {
+    const actual = {};
+    const writes = [];
+    let n = 0;
     const client = makeClient(async (method, params) => {
-      calls.push([method, params?.configId, params?.value]);
-      if (method === "session/set_config_option") return { configOptions: options({ thinking: params.value }) };
+      if (method === "session/new") {
+        const sessionId = `s${++n}`;
+        actual[sessionId] = "high";
+        return { sessionId, configOptions: options() };
+      }
+      if (method === "session/set_config_option") {
+        writes.push([params.sessionId, params.value]);
+        for (const id of shared ? Object.keys(actual) : [params.sessionId]) actual[id] = params.value;
+        return { configOptions: options({ thinking: params.value }) };
+      }
       return {};
     });
-    client.currentThinking = "low";
-    client.thinkingSupported = DEEPSEEK_LEVELS;
-    await client.applyThinking("s1", null);
-    expect(calls).toContainEqual(["session/set_config_option", "thinking", "high"]);
+    const open = () => client.openSession({ cwd: "/tmp", mcpUrl: null, model: "deepseek-v4-1-flash-1017", turn: {} });
+    await open();
+    await open();
+    return { client, actual, writes };
+  }
 
-    calls.length = 0;
-    await client.applyThinking("s1", null);
-    expect(calls).toEqual([]);
+  it.each([true, false])("gives each session its own level when turns interleave (shared=%s)", async (shared) => {
+    const { client, actual } = await twoSessions({ shared });
+    const turns = [["s1", "max"], ["s2", "max"], ["s2", null], ["s1", null], ["s1", "max"], ["s2", null], ["s1", "max"]];
+    for (const [id, requested] of turns) {
+      await client.applyThinking(id, requested);
+      expect(actual[id]).toBe(requested || "high");
+    }
+  });
+
+  it("does not repeat a write for a session already at its level", async () => {
+    const { client, writes } = await twoSessions({ shared: false });
+    await client.applyThinking("s1", "max");
+    await client.applyThinking("s1", "max");
+    expect(writes).toEqual([["s1", "max"]]);
+  });
+
+  it("ignores sessions without a thinking option and forgets dropped ones", async () => {
+    const { client, writes } = await twoSessions({ shared: false });
+    client.dropSession("s1");
+    await client.applyThinking("s1", "max");
+    expect(writes).toEqual([]);
+    expect(client.thinking.has("s1")).toBe(false);
   });
 });

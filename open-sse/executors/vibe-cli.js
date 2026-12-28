@@ -415,7 +415,8 @@ export function decidePermissionOutcome(options) {
 
 /**
  * The harness exposes `thinking` (off/low/medium/high/max) as a session
- * config option; sessions inherit it globally and a model change resets it.
+ * config option; a model change resets it. Before Vibe 3.2.5 a write also moved
+ * every other session, from 3.2.5 it applies to its own session only.
  * High is the floor for gateway traffic, a client may ask for a level, and
  * the model's `_meta.thinking_levels` is authoritative for what it accepts.
  */
@@ -543,8 +544,8 @@ export class VibeAcpClient {
     this.turnBySession = new Map();
     this.turnChain = Promise.resolve();
     this.modelWriteChain = Promise.resolve();
-    this.currentThinking = null;
-    this.thinkingSupported = null;
+    // sessionId → { level, supported }; level null = unknown, write before use.
+    this.thinking = new Map();
     this.idleStopMs = ACP_IDLE_STOP_MS;
     this.idleSweepMs = IDLE_SWEEP_INTERVAL_MS;
     this.idleTimer = null;
@@ -605,6 +606,7 @@ export class VibeAcpClient {
       this.child = null;
       this.ready = null;
       this.sessions.clear();
+      this.thinking.clear();
       this._clearIdleTimer();
       this._failAll(new Error(`vibe-acp exited (${code})`));
       this.onExit?.();
@@ -645,6 +647,7 @@ export class VibeAcpClient {
     this.child = null;
     this.ready = null;
     this.sessions.clear();
+    this.thinking.clear();
     this.turnBySession.clear();
     // Every session behind these tokens is gone with the child.
     for (const [tok, bound] of mcpState.turns) if (bound.idle) mcpState.turns.delete(tok);
@@ -782,6 +785,7 @@ export class VibeAcpClient {
           const res = await this._withModelLock(() =>
             this._rpc("session/set_config_option", { sessionId, configId: "model", value: model }));
           conf = res?.configOptions || conf;
+          this._forgetThinkingLevels();
         }
       } catch (err) {
         this.log?.info?.("VIBE", `set model ${model} failed: ${err.message}`);
@@ -797,39 +801,37 @@ export class VibeAcpClient {
     const modelOpt = conf.find((opt) => opt.id === "model");
     const thinkingOpt = conf.find((opt) => opt.id === "thinking");
     const chosen = modelOpt?.options?.find((v) => v.value === (model || modelOpt.currentValue));
-    this.thinkingSupported = chosen?._meta?.thinking_levels || thinkingOpt?.options?.map((v) => v.value) || null;
     // Older harnesses have no thinking option at all; do not invent one.
     if (thinkingOpt) {
-      const level = resolveThinkingLevel({ requested: reasoningEffort, supported: this.thinkingSupported, current: thinkingOpt.currentValue });
-      await this._setThinking(sessionId, level, thinkingOpt.currentValue);
+      const supported = chosen?._meta?.thinking_levels || thinkingOpt.options?.map((v) => v.value) || null;
+      this.thinking.set(sessionId, { level: thinkingOpt.currentValue, supported });
+      await this.applyThinking(sessionId, reasoningEffort);
     }
     this.turnBySession.set(sessionId, turn);
-    this.log?.info?.("VIBE", `session ${sessionId} model=${model || "default"} thinking=${this.currentThinking || "n/a"}`);
+    this.log?.info?.("VIBE", `session ${sessionId} model=${model || "default"} thinking=${this.thinking.get(sessionId)?.level || "n/a"}`);
     return sessionId;
   }
 
-  async _setThinking(sessionId, level, current) {
-    const now = current ?? this.currentThinking;
-    if (!level || now === level) {
-      if (level) this.currentThinking = level;
-      return;
-    }
+  /** A write may have moved the other sessions (Vibe < 3.2.5): re-assert theirs. */
+  _forgetThinkingLevels() {
+    for (const state of this.thinking.values()) state.level = null;
+  }
+
+  /** Bring one session to the requested level (default high) before its prompt. */
+  async applyThinking(sessionId, requested) {
+    const state = this.thinking.get(sessionId);
+    if (!state) return;
+    const level = resolveThinkingLevel({ requested, supported: state.supported, current: state.level });
+    if (state.level === level) return;
     try {
       const res = await this._withModelLock(() =>
         this._rpc("session/set_config_option", { sessionId, configId: "thinking", value: level }, 30_000));
-      this.currentThinking = (res?.configOptions || []).find((opt) => opt.id === "thinking")?.currentValue || level;
-      this.log?.info?.("VIBE", `thinking ${this.currentThinking}`);
+      this._forgetThinkingLevels();
+      state.level = (res?.configOptions || []).find((opt) => opt.id === "thinking")?.currentValue || level;
+      this.log?.info?.("VIBE", `session ${sessionId} thinking ${state.level}`);
     } catch (err) {
       this.log?.info?.("VIBE", `set thinking ${level} failed: ${err.message}`);
     }
-  }
-
-  /** Re-assert the level for a reused session when the global value drifted. */
-  async applyThinking(sessionId, requested) {
-    if (!this.currentThinking && !this.thinkingSupported) return;
-    if (!requested && this.currentThinking === "high") return;
-    const level = resolveThinkingLevel({ requested, supported: this.thinkingSupported, current: this.currentThinking });
-    await this._setThinking(sessionId, level);
   }
 
   attachTurn(sessionId, turn) {
@@ -858,6 +860,7 @@ export class VibeAcpClient {
     const sess = this.sessions.get(convKey);
     if (!sess) return;
     this.sessions.delete(convKey);
+    this.thinking.delete(sess.sessionId);
     // Its idle stub belongs to a session that is about to be deleted.
     const bound = sess.mcpToken && mcpState.turns.get(sess.mcpToken);
     if (bound?.idle) mcpState.turns.delete(sess.mcpToken);
@@ -878,6 +881,7 @@ export class VibeAcpClient {
 
   /** Drop a session that was never remembered (shorter transcript came in). */
   dropSession(sessionId) {
+    this.thinking.delete(sessionId);
     for (const [key, sess] of this.sessions) {
       if (sess.sessionId !== sessionId) continue;
       this.sessions.delete(key);
@@ -1290,7 +1294,7 @@ export class VibeCliExecutor extends BaseExecutor {
           try {
             for (let attempt = 1; ; attempt++) {
               if (finished) return;
-              // Another conversation may have moved the shared thinking option.
+              // The session may sit at another level from an earlier turn.
               await acp.applyThinking(sessionId, reasoningEffort);
               const result = await acp.prompt(sessionId, promptText, turn, promptImages);
               usage = result?.usage || null;

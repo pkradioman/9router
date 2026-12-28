@@ -386,6 +386,13 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
+- Unreleased on `fork/main` (2026-12-29, not built or staged): Vibe thinking is tracked per ACP
+  session. Vibe 3.2.5 made model/thinking writes session-local (they used to move every
+  session), so the single cached level went wrong when conversations interleaved: against real
+  3.2.9 with two sessions, 2 of 6 turns had the wrong level before the fix (asked `max`, stayed
+  `high`; default turn left on `max`), 0 of 6 after. A write marks the other sessions' level
+  unknown, so harnesses before 3.2.5 stay correct. The `vibe-cli` registry lists only
+  `deepseek-v4-1-flash-1017` (owner's choice).
 - Source version **0.6.3** (build commit `fc6fb18d`, tagged `fork-v0.6.3`, tgz sha256
   `036963bf…`). `fix(auth)`: key-access matching now strips `[fast]`/`[1m]` markers from
   both sides before comparing resolved identities. Before this, a restricted key whose
