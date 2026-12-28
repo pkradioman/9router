@@ -400,8 +400,9 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   context and level (log shows max/high per session), one client tool call relayed, 7/7 usage
   rows priced with components summing to cost.
   Production: route cache cleared for the build, healthy + tray ready, river and deploy-ai 1017
-  requests 200 with priced rows, saver v=1. Vibe was not exercised there: no production key's
-  allow list includes a `vibe/` model. `nexus/auto` now returns upstream 402 (Nexus plan ended),
+  requests 200 with priced rows, saver v=1. `vibe/deepseek-v4-1-flash-1017` was added to the
+  `Default Key` allow list through `PUT /api/keys/<id>` (owner's request) and verified: plain,
+  `max` continuation and client tool call all 200, 3 priced rows, unlisted Vibe model still 403. `nexus/auto` now returns upstream 402 (Nexus plan ended),
   so do not use it as the verify request. Pre-install DB backup:
   `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.4`.
 - Source version **0.6.3** (build commit `fc6fb18d`, tagged `fork-v0.6.3`, tgz sha256
