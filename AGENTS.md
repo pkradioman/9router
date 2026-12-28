@@ -386,8 +386,9 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.6.4** (build commit `91da1d0e`, tgz sha256 `2240c844…`, BUILD_ID
-  `xI7WHg0W3ppswYlip3g5P`): staged 2026-12-29, **not installed**, waiting for the owner. Vibe
+- Source version **0.6.4** (build commit `91da1d0e`, tagged `fork-v0.6.4`, tgz sha256 `2240c844…`, BUILD_ID
+  `xI7WHg0W3ppswYlip3g5P`): staged and installed on Windows production 2026-12-29; Ubuntu and
+  Mercury2 not upgraded. Vibe
   thinking is tracked per ACP session. Vibe 3.2.5 made model/thinking writes session-local (they used to move every
   session), so the single cached level went wrong when conversations interleaved: against real
   3.2.9 with two sessions, 2 of 6 turns had the wrong level before the fix (asked `max`, stayed
@@ -397,7 +398,12 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   Staging ran on 127.0.0.1:20130 with its own data snapshot, because a 0.6.3 staging from
   2026-12-24 still held 20129: health/version ok, two interleaved conversations kept their own
   context and level (log shows max/high per session), one client tool call relayed, 7/7 usage
-  rows priced with components summing to cost. The build is kept in `.tmp/staging-0.6.4/`.
+  rows priced with components summing to cost.
+  Production: route cache cleared for the build, healthy + tray ready, river and deploy-ai 1017
+  requests 200 with priced rows, saver v=1. Vibe was not exercised there: no production key's
+  allow list includes a `vibe/` model. `nexus/auto` now returns upstream 402 (Nexus plan ended),
+  so do not use it as the verify request. Pre-install DB backup:
+  `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.4`.
 - Source version **0.6.3** (build commit `fc6fb18d`, tagged `fork-v0.6.3`, tgz sha256
   `036963bf…`). `fix(auth)`: key-access matching now strips `[fast]`/`[1m]` markers from
   both sides before comparing resolved identities. Before this, a restricted key whose
