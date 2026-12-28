@@ -22,7 +22,8 @@
  *
  * Host access is gated: sessions run in ACP mode `ask`, and permission requests
  * are approved only for `run_typescript` / `search_tool_functions` / our own
- * MCP connector. `bash`, `read_file`, `write_file`, `edit`, `skill` are denied.
+ * MCP connector. Vibe's own tools are not offered at all (`HARNESS_ENV`); the
+ * permission gate stays as the second line for harnesses that ignore it.
  *
  * Auth: noAuth — the subprocess inherits the user's environment and uses the
  * credentials stored by `vibe` (API key in the OS keyring, or OIDC).
@@ -68,6 +69,27 @@ const IDLE_SWEEP_INTERVAL_MS = 60_000;
 // ladder and its terminal error can be exercised on staging without waiting
 // for a model that happens to drift off the connector.
 const FORCE_BYPASS = /^(1|true)$/i.test(process.env.VIBE_FORCE_BYPASS || "");
+
+/**
+ * Settings for the child we spawn, as Vibe's `VIBE_<option>` overrides, so the
+ * user's own `vibe` keeps its config. `enabled_tools` is an allowlist: builtins
+ * run on the gateway host, never on the client's machine, so only the client's
+ * tools are offered, also when a later Vibe adds new builtins. The rest drops
+ * prompt sections that describe features a gateway turn cannot use (measured on
+ * 3.2.9: 17.0k → 5.6k prompt tokens for a small tools turn).
+ */
+export const HARNESS_ENV = {
+  VIBE_ENABLED_TOOLS: JSON.stringify([`${MCP_SERVER_NAME}_*`]),
+  VIBE_DISABLED_SKILLS: JSON.stringify(["*"]),
+  VIBE_ENABLE_CONNECTORS: "false",
+  VIBE_ENABLE_SUBAGENTS: "false",
+  VIBE_ENABLE_BACKGROUND_PROCESSES: "false",
+  VIBE_INCLUDE_PROJECT_CONTEXT: "false",
+  VIBE_EXPERIMENTAL_MINIMAL_HARNESS_PROMPT: "true",
+};
+// A relayed tool call cancels the harness turn, and the cancelled result carries
+// the real token usage (62–75 ms later on 3.2.9). Wait this long, then estimate.
+const CANCELLED_USAGE_WAIT_MS = 1_000;
 
 // ─── Binary discovery ────────────────────────────────────────────────────────
 
@@ -566,7 +588,7 @@ export class VibeAcpClient {
     const bin = resolveVibeBin();
     this.log?.info?.("VIBE", `spawning ${bin}`);
     const child = spawn(bin, [], {
-      env: { ...process.env },
+      env: { ...process.env, ...HARNESS_ENV },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -981,6 +1003,8 @@ export class VibeCliExecutor extends BaseExecutor {
         let toolEmitted = false;
         const pendingCalls = [];
         let callsTimer = null;
+        let callsRelayed = false;
+        let usageTimer = null;
         let sessEntry = null;
         let keepSession = true;
         let activeToken = token;
@@ -1051,7 +1075,7 @@ export class VibeCliExecutor extends BaseExecutor {
           held.length = 0;
         };
         const emitDelta = (text) => {
-          if (stopped) return;
+          if (stopped || callsRelayed) return;
           if (!gateOpen) {
             held.push(text);
             return;
@@ -1062,6 +1086,13 @@ export class VibeCliExecutor extends BaseExecutor {
         const finish = (error, finishReason = "stop") => {
           if (finished) return;
           finished = true;
+          clearTimeout(usageTimer);
+          // The client already has its calls: whatever ends the turn now (abort,
+          // child exit) cannot take them back.
+          if (callsRelayed) {
+            error = null;
+            finishReason = "tool_calls";
+          }
           stopKeepalive?.();
           stopKeepalive = null;
           if (!error && !stopped && stopBuffer) {
@@ -1126,7 +1157,7 @@ export class VibeCliExecutor extends BaseExecutor {
         }
 
         const flushCalls = () => {
-          if (finished || !pendingCalls.length) return;
+          if (finished || callsRelayed || !pendingCalls.length) return;
           const all = pendingCalls.splice(0, pendingCalls.length);
           // OpenAI parallel_tool_calls:false means the client can only parse one
           // call per turn. Relay the first and drop the rest; the model re-asks
@@ -1147,8 +1178,10 @@ export class VibeCliExecutor extends BaseExecutor {
               function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
             })),
           });
+          callsRelayed = true;
           if (sessionId) acp.cancel(sessionId);
-          finish(null, "tool_calls");
+          usageTimer = setTimeout(() => finish(null), CANCELLED_USAGE_WAIT_MS);
+          usageTimer.unref?.();
         };
 
         const turn = {
@@ -1158,7 +1191,7 @@ export class VibeCliExecutor extends BaseExecutor {
           // One run_typescript call can invoke several mcp_r9 tools; collect them
           // for a short window so the client receives every call, not just the first.
           capture: ({ name, args }) => {
-            if (finished) return;
+            if (finished || callsRelayed) return;
             openGate();
             toolEmitted = true;
             pendingCalls.push({ id: `call_${crypto.randomBytes(6).toString("hex")}`, name, args });
@@ -1303,8 +1336,9 @@ export class VibeCliExecutor extends BaseExecutor {
                 turn.foreignAttempt = true;
                 log?.info?.("VIBE", `VIBE_FORCE_BYPASS active turn=${turn.id}`);
               }
-              if (pendingCalls.length) {
-                flushCalls();
+              flushCalls();
+              if (callsRelayed) {
+                finish(null);
                 return;
               }
               const lost = lostConnector();
@@ -1357,7 +1391,9 @@ export class VibeCliExecutor extends BaseExecutor {
               return;
             }
           } catch (err) {
-            if (!finished) {
+            if (callsRelayed) {
+              finish(null);
+            } else if (!finished) {
               // A continuation can fail when the harness restarted: rebuild once.
               if (continuation) {
                 log?.info?.("VIBE", `continuation failed (${err.message}); rebuilding a fresh session`);
