@@ -386,8 +386,9 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.6.5** (build commit `78e7ba3e`, tgz sha256 `36561ea4…`, BUILD_ID
-  `j2DOyUd0KarA2ZmOPeoph`): staged 2026-12-29, **not installed**, waiting for the owner. The
+- Source version **0.6.5** (build commit `78e7ba3e`, tagged `fork-v0.6.5`, tgz sha256 `36561ea4…`, BUILD_ID
+  `j2DOyUd0KarA2ZmOPeoph`): staged and installed on Windows production 2026-12-29;
+  Ubuntu and Mercury2 not upgraded. The
   spawned `vibe-acp` gets `HARNESS_ENV`: `VIBE_ENABLED_TOOLS=["r9_*"]` (allowlist, so new Vibe
   builtins stay off) plus skills, connectors, subagents, background processes and project
   context off and the minimal harness prompt; the user's own `vibe` is untouched. Small tools
@@ -396,8 +397,10 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   about 0 output tokens, so **Vibe usage in the dashboard rises without real use rising** and
   older tool-call rows stay too low. Staging: e2e 9/9; a 7-turn coding task correct on 3 runs
   (2 of them concurrent), 0 zero-output rows, 0 builtin calls, rebuilds or non-connector
-  permissions. Same task on 0.6.4: also correct, but 8/9 and 4/7 rows had zero output. Build
-  kept in `.tmp/staging-0.6.5/`.
+  permissions. Same task on 0.6.4: also correct, but 8/9 and 4/7 rows had zero output.
+  Production: route cache cleared, healthy + tray ready, river and deploy-ai 200 with priced
+  rows, the coding task correct in 8 turns with 0/8 zero-output rows. Pre-install DB backup:
+  `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.5`.
 - Source version **0.6.4** (build commit `91da1d0e`, tagged `fork-v0.6.4`, tgz sha256 `2240c844…`, BUILD_ID
   `xI7WHg0W3ppswYlip3g5P`): staged and installed on Windows production 2026-12-29; Ubuntu and
   Mercury2 not upgraded. Vibe
