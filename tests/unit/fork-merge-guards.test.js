@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { sortData } from "@/shared/utils/usageGrouping.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { createStreamController } from "open-sse/utils/streamHandler.js";
+import { getExecutor } from "open-sse/executors/index.js";
 import codex from "open-sse/providers/registry/codex.js";
 
 const src = (p) => readFileSync(resolve(import.meta.dirname, "../..", p), "utf8");
@@ -33,5 +34,12 @@ describe("fork guards", () => {
     expect(getCapabilitiesForModel("vibe-cli", "deepseek-v4-1-flash-1017").vision).toBe(true);
     const ids = codex.models.map((m) => m.id);
     expect(ids).toEqual(expect.arrayContaining(["gpt-6.3-astra", "gpt-6.2-sol[fast]"]));
+  });
+
+  // Mistral bills `call_source: "vibe_code"` to the Vibe budget; 9router is not Vibe.
+  it("does not label Mistral API calls as Vibe", () => {
+    const body = { model: "mistral-large-latest", messages: [{ role: "user", content: "hi" }] };
+    const out = getExecutor("mistral").transformRequest("mistral-large-latest", body, false, { apiKey: "k" });
+    expect(JSON.stringify(out)).not.toContain("call_source");
   });
 });
