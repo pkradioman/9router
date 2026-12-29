@@ -1,5 +1,7 @@
 import { defineConfig } from "vitest/config";
-import { resolve } from "path";
+import { mkdtempSync } from "fs";
+import { tmpdir } from "os";
+import { join, resolve } from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -8,6 +10,9 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
+    // Without this, tests that import the db layer open (and migrate) the real
+    // database of the 9router installed on this machine.
+    env: { DATA_DIR: mkdtempSync(join(tmpdir(), "9router-tests-")) },
     include: ["**/*.test.js"],
     // Don't scan into git worktrees nested under .claude/ — they carry their
     // own copies of the test files but lack an installed node_modules (open-sse,

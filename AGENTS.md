@@ -48,6 +48,15 @@ git checkout fork/main && git merge --no-ff upstream/master
   `open-sse/providers/registry/index.js` (vibe-cli keeps its slot, renumber upstream
   additions), connection/pricing modals (fork cloudflare `gatewayId` + upstream azurePool),
   `src/app/layout.js` (union imports). Check `git status` for the real set every merge.
+- The v0.6.5 merge conflicted in 16 files; the choices that are easy to get wrong:
+  `src/app/layout.js` (take upstream's subset icon font, **never** `DeferredGoogleAnalytics`; then run
+  `npm run icons:subset` so the fork's own icons are in the font), `src/sse/handlers/chat.js`
+  (upstream's combo/compact flow, with `serviceTier` and `stripServiceTierMarker` threaded through
+  `handleSingleModelChat`), usage table helpers now live in `src/shared/utils/usageGrouping.js`
+  (stored component costs go there), `streamHandler.js` (`handleUpstreamClose` must also call
+  `onFinish`), `serviceTier`/`saver` in `readNonStreamingResponse` and `readForcedSSE`, and
+  `open-sse/executors/mistral.js` stays deleted (it labelled API calls `call_source: vibe_code`).
+  `tests/unit/fork-merge-guards.test.js` covers part of this.
 - After a merge the current-tree copies of the five heavily edited files must be
   spot-checked: `open-sse/providers/pricing.js`, `src/lib/db/repos/usageRepo.js`,
   `open-sse/utils/stream.js`, `open-sse/utils/streamHandler.js`, `open-sse/handlers/chatCore.js`.
@@ -386,6 +395,21 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
+- Source version **0.6.6** (upstream merged at `e6214d74`, v0.6.5; build commit `5f807862`, tgz sha256
+  `f7840f86…`, BUILD_ID `Pt0TLZgkDCq535JQdQqoY`): **staged 2026-12-29, not installed**, waiting for the
+  owner; pre-merge tag `pre-upstream-merge-0.6.5`. Tests: 5628 pass / 83 fail against 5372 / 65 before
+  the merge; the 20 new failures also fail on plain upstream v0.6.5. Staging (snapshot data):
+  `hasUpdate:false`, usage APIs 401 without a session, no analytics request, dashboard pages without
+  errors or missing icons; river, deploy-ai, `cx/gpt-6.2-sol` (plain, stream, `[fast]` →
+  `priority`), `cx/gpt-6.3-astra`, and a two-turn Responses tool call all 200 and priced; Vibe coding
+  task correct in 6 turns. One Vibe tool call out of the first run was answered "Tool not reachable"
+  without calling the tool, then 10/10 worked; the Vibe code is the same as in 0.6.5, cause not
+  found. The six-hourly provider catalog sync was not seen running.
+- Test runs used to open the installed app's database: on 2026-12-29 a full run with the 0.6.6 source
+  migrated the production DB (empty `thinkingCache` table and indexes added,
+  `backupSchemaVersion` 2 → 3; no row changed, 0.6.5 keeps working). `tests/vitest.config.js` now
+  points `DATA_DIR` at a temp folder. Because of the marker, installing 0.6.6 will not make its own
+  schema backup, so take the pre-install DB backup by hand.
 - Source version **0.6.5** (build commit `78e7ba3e`, tagged `fork-v0.6.5`, tgz sha256 `36561ea4…`, BUILD_ID
   `j2DOyUd0KarA2ZmOPeoph`): staged and installed on Windows production 2026-12-29;
   Ubuntu and Mercury2 not upgraded. The
