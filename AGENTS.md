@@ -401,6 +401,12 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   Production: route cache cleared, healthy + tray ready, river and deploy-ai 200 with priced
   rows, the coding task correct in 8 turns with 0/8 zero-output rows. Pre-install DB backup:
   `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.5`.
+- Vibe 3.2.9 concurrency probe (2026-12-29, no code changed): the cross-feed comes from
+  **overlapping `session/new`**, not from overlapping prompts. Raw `vibe-acp` without 9router
+  code: parallel opens gave 3/8 sessions the other session's MCP tools, serial opens 0/8.
+  Through the executor: no queue 6/18 and 23/25 turns wrong; only `session/new` queued with
+  prompts parallel 0/116 wrong (up to 4 in flight). A unique MCP server name per session does
+  not help. The line at fault inside Vibe was not found. The full queue is still in place.
 - Source version **0.6.4** (build commit `91da1d0e`, tagged `fork-v0.6.4`, tgz sha256 `2240c844…`, BUILD_ID
   `xI7WHg0W3ppswYlip3g5P`): staged and installed on Windows production 2026-12-29; Ubuntu and
   Mercury2 not upgraded. Vibe
