@@ -40,7 +40,7 @@ function networkCloseReason(error) {
  * @param {string} options.provider - Provider name
  * @param {string} options.model - Model name
  */
-export function createStreamController({ onDisconnect, onError, onUpstreamClose, log, provider, model, reqTag = "" } = {}) {
+export function createStreamController({ onDisconnect, onError, onUpstreamClose, onFinish, onActivity, log, provider, model, reqTag = "" } = {}) {
   const abortController = new AbortController();
   const startTime = Date.now();
   let disconnected = false;
@@ -60,11 +60,13 @@ export function createStreamController({ onDisconnect, onError, onUpstreamClose,
     startTime,
 
     isConnected: () => !disconnected,
+    onActivity,
 
     // Call when client disconnects
     handleDisconnect: (reason = "client_closed") => {
       if (disconnected) return;
       disconnected = true;
+      onFinish?.();
 
       // Debug-only: Responses API has no [DONE] sentinel, so codex/droid close the
       // socket on every completed request. "📊 done" is the authoritative outcome line.
@@ -82,6 +84,7 @@ export function createStreamController({ onDisconnect, onError, onUpstreamClose,
     handleComplete: () => {
       if (disconnected) return;
       disconnected = true;
+      onFinish?.();
 
       if (abortTimeout) {
         clearTimeout(abortTimeout);
@@ -93,6 +96,7 @@ export function createStreamController({ onDisconnect, onError, onUpstreamClose,
     handleError: (error) => {
       if (disconnected) return;
       disconnected = true;
+      onFinish?.();
 
       if (abortTimeout) {
         clearTimeout(abortTimeout);
@@ -114,6 +118,7 @@ export function createStreamController({ onDisconnect, onError, onUpstreamClose,
     handleUpstreamClose: (error) => {
       if (disconnected) return;
       disconnected = true;
+      onFinish?.();
 
       if (abortTimeout) {
         clearTimeout(abortTimeout);
@@ -186,12 +191,14 @@ export function createDisconnectAwareStream(transformStream, streamController, o
         const isControllerClosed = msg0.includes("already closed") || msg0.includes("Invalid state");
         // A cut socket is a disconnect, not a provider failure: log it as one.
         const networkClose = isUpstreamNetworkClose(error);
-        if (!isControllerClosed) {
+        if (isControllerClosed) {
+          streamController.handleComplete();
+        } else {
           // Controllers used in tests/mocks may predate handleUpstreamClose.
           if (networkClose && typeof streamController.handleUpstreamClose === "function") {
             streamController.handleUpstreamClose(error);
           } else {
-            streamController.handleError?.(error);
+            streamController.handleError(error);
           }
         }
         terminate(isControllerClosed ? "downstream closed"
@@ -280,6 +287,7 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
 
   const upstreamTap = new TransformStream({
     transform(chunk, controller) {
+      streamController.onActivity?.();
       chunkCount++;
       const sz = chunk?.byteLength || chunk?.length || 0;
       totalBytes += sz;
