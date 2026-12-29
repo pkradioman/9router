@@ -395,21 +395,26 @@ Conventional Commits, one concern per commit. Fork commits should name the area
 
 ## Current state
 
-- Source version **0.6.6** (upstream merged at `e6214d74`, v0.6.5; build commit `5f807862`, tgz sha256
-  `f7840f86…`, BUILD_ID `Pt0TLZgkDCq535JQdQqoY`): **staged 2026-12-29, not installed**, waiting for the
-  owner; pre-merge tag `pre-upstream-merge-0.6.5`. Tests: 5628 pass / 83 fail against 5372 / 65 before
+- Source version **0.6.6** (upstream merged at `e6214d74`, v0.6.5; build commit `5f807862`, tagged `fork-v0.6.6`, tgz sha256
+  `f7840f86…`, BUILD_ID `Pt0TLZgkDCq535JQdQqoY`): staged and installed on Windows production 2026-12-29;
+  Ubuntu and Mercury2 not upgraded; pre-merge tag `pre-upstream-merge-0.6.5`. Tests: 5628 pass / 83 fail against 5372 / 65 before
   the merge; the 20 new failures also fail on plain upstream v0.6.5. Staging (snapshot data):
   `hasUpdate:false`, usage APIs 401 without a session, no analytics request, dashboard pages without
   errors or missing icons; river, deploy-ai, `cx/gpt-6.2-sol` (plain, stream, `[fast]` →
   `priority`), `cx/gpt-6.3-astra`, and a two-turn Responses tool call all 200 and priced; Vibe coding
   task correct in 6 turns. One Vibe tool call out of the first run was answered "Tool not reachable"
   without calling the tool, then 10/10 worked; the Vibe code is the same as in 0.6.5, cause not
-  found. The six-hourly provider catalog sync was not seen running.
+  found. Production: route cache cleared, healthy + tray ready, river, deploy-ai and
+  `cx/gpt-6.1-terra` 200 with priced rows, the coding task correct in 7 turns with 0 zero-output
+  rows, no rows lost. The provider catalog sync timed out for Codex at start-up (15 s
+  limit) and only logs `discovery failed codex TimeoutError`; it retries after 30 minutes and the
+  static list is used meanwhile. One manual refresh (`POST /api/providers/<id>/models`) saved 18
+  models. Pre-install DB backup: `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.6`.
 - Test runs used to open the installed app's database: on 2026-12-29 a full run with the 0.6.6 source
   migrated the production DB (empty `thinkingCache` table and indexes added,
   `backupSchemaVersion` 2 → 3; no row changed, 0.6.5 keeps working). `tests/vitest.config.js` now
-  points `DATA_DIR` at a temp folder. Because of the marker, installing 0.6.6 will not make its own
-  schema backup, so take the pre-install DB backup by hand.
+  points `DATA_DIR` at a temp folder. Because of the marker, installing 0.6.6 made no schema
+  backup of its own; the backup above was taken by hand.
 - Source version **0.6.5** (build commit `78e7ba3e`, tagged `fork-v0.6.5`, tgz sha256 `36561ea4…`, BUILD_ID
   `j2DOyUd0KarA2ZmOPeoph`): staged and installed on Windows production 2026-12-29;
   Ubuntu and Mercury2 not upgraded. The
