@@ -282,6 +282,9 @@ A task is finished only when all of these are true:
 - [ ] `npm run desktop:install:win` installed `dist-electron/9Router-<version>-setup.exe` and verified it
 - [ ] app relaunched and every row of the verification table below passes
 - [ ] staging instance stopped (20129 free, production untouched)
+- [ ] pre-install DB backup and the copied `desktop-app.tgz` deleted once every production check
+      passed (they pile up at ~100 MB each and the backup holds credentials); keep the backup
+      only while a check still fails
 - [ ] closing sweep before reporting done: every dev/test process this task started is stopped
       (20127/20129 free), the sandbox VM is stopped unless a run still needs it, any agent-run
       output is exported (patch + notes) into a kept location or deleted if worthless, and
@@ -409,12 +412,12 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   rows, no rows lost. The provider catalog sync timed out for Codex at start-up (15 s
   limit) and only logs `discovery failed codex TimeoutError`; it retries after 30 minutes and the
   static list is used meanwhile. One manual refresh (`POST /api/providers/<id>/models`) saved 18
-  models. Pre-install DB backup: `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.6`.
+  models.
 - Test runs used to open the installed app's database: on 2026-12-29 a full run with the 0.6.6 source
   migrated the production DB (empty `thinkingCache` table and indexes added,
   `backupSchemaVersion` 2 → 3; no row changed, 0.6.5 keeps working). `tests/vitest.config.js` now
   points `DATA_DIR` at a temp folder. Because of the marker, installing 0.6.6 made no schema
-  backup of its own; the backup above was taken by hand.
+  backup of its own; one was taken by hand (deleted after the checks passed).
 - Source version **0.6.5** (build commit `78e7ba3e`, tagged `fork-v0.6.5`, tgz sha256 `36561ea4…`, BUILD_ID
   `j2DOyUd0KarA2ZmOPeoph`): staged and installed on Windows production 2026-12-29;
   Ubuntu and Mercury2 not upgraded. The
@@ -428,8 +431,7 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   (2 of them concurrent), 0 zero-output rows, 0 builtin calls, rebuilds or non-connector
   permissions. Same task on 0.6.4: also correct, but 8/9 and 4/7 rows had zero output.
   Production: route cache cleared, healthy + tray ready, river and deploy-ai 200 with priced
-  rows, the coding task correct in 8 turns with 0/8 zero-output rows. Pre-install DB backup:
-  `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.5`.
+  rows, the coding task correct in 8 turns with 0/8 zero-output rows.
 - Vibe 3.2.9 concurrency probe (2026-12-29, no code changed): the cross-feed comes from
   **overlapping `session/new`**, not from overlapping prompts. Raw `vibe-acp` without 9router
   code: parallel opens gave 3/8 sessions the other session's MCP tools, serial opens 0/8.
@@ -453,8 +455,7 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   requests 200 with priced rows, saver v=1. `vibe/deepseek-v4-1-flash-1017` was added to the
   `Default Key` allow list through `PUT /api/keys/<id>` (owner's request) and verified: plain,
   `max` continuation and client tool call all 200, 3 priced rows, unlisted Vibe model still 403. `nexus/auto` now returns upstream 402 (Nexus plan ended),
-  so do not use it as the verify request. Pre-install DB backup:
-  `%APPDATA%\9router\db\data.sqlite.bak-pre-0.6.4`.
+  so do not use it as the verify request.
 - Source version **0.6.3** (build commit `fc6fb18d`, tagged `fork-v0.6.3`, tgz sha256
   `036963bf…`). `fix(auth)`: key-access matching now strips `[fast]`/`[1m]` markers from
   both sides before comparing resolved identities. Before this, a restricted key whose
