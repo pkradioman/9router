@@ -534,8 +534,8 @@ Conventional Commits, one concern per commit. Fork commits should name the area
   `T1ud1zBUH6YQfOvfY1aCQ`) through the real gateway: T1 `write` relayed, T2 answered "4" with
   **0 rebuilds**, T3 `write` relayed, **0 404s**; usage rows `vibe-cli` priced with
   `meta.saver.v=1` and components (excluding the explicit `total`) summing to cost; 32/32 vibe
-  unit tests. Probe scripts under `.tmp/vibe-probe/` (gitignored): `exec-e2e.mjs` (executor,
-  A/B vs `vibe-cli-old.js`), `staging-e2e.mjs` (gateway), `probe8/9`.
+  unit tests. The probe scripts (`.tmp/vibe-probe/`: `exec-e2e.mjs` (executor,
+  A/B vs `vibe-cli-old.js`), `staging-e2e.mjs` (gateway), `probe8/9`) were deleted 2026-12-29.
 - Vibe tool-call ack (0.5.152): a real `opencode` run against staging showed the model copies
   the MCP `tools/call` return value into its own output — it called `write` with the old prose
   ack as the file body, corrupting the file, then re-read and rewrote it. Both acks are now
